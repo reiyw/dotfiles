@@ -48,6 +48,22 @@ systemd user services (such as the T3 Code server) that do not read shell
 startup files see the same `PATH`. After that file changes, `chezmoi apply`
 reloads the systemd user manager; restart running services to pick it up.
 
+## GitHub CLI
+
+`gh` is not installed with aqua, because aqua needs a GitHub token to install
+packages and `gh auth login` is how a new machine gets one. Instead,
+`.chezmoiexternal.toml` downloads the official release archive for Linux and
+macOS (amd64 and arm64) and extracts `gh` to `~/.local/bin/gh`. This needs
+neither `sudo` nor a GitHub token. Renovate updates the pinned version.
+
+Run `gh auth login` once on each machine. Git uses `gh auth git-credential`
+for `github.com` and `gist.github.com`, and aqua uses the same credential:
+aqua verifies GitHub Artifact Attestations by running its own copy of `gh`,
+which reads the credential that `gh auth login` stored. Since aqua v2.66.1 the
+verification fails instead of being skipped when unauthenticated requests hit
+the rate limit, so packages that aqua installs on first use may fail to
+install until you log in.
+
 ## T3 Code
 
 On Linux and macOS, the installer installs the `t3` CLI at the version pinned

@@ -33,15 +33,15 @@
 	gpgsign = true
 [credential "https://github.com"]
 {{- if .remoteContainers }}
-	helper = !PATH=/home/vscode/.local/share/aquaproj-aqua/bin:$PATH gh auth git-credential
+	helper = !PATH=/home/vscode/.local/bin:$PATH gh auth git-credential
 {{- else }}
-	helper = !PATH={{ .chezmoi.homeDir }}/.local/share/aquaproj-aqua/bin:$PATH gh auth git-credential
+	helper = !PATH={{ .chezmoi.homeDir }}/.local/bin:$PATH gh auth git-credential
 {{- end }}
 [credential "https://gist.github.com"]
 {{- if .remoteContainers }}
-	helper = !PATH=/home/vscode/.local/share/aquaproj-aqua/bin:$PATH gh auth git-credential
+	helper = !PATH=/home/vscode/.local/bin:$PATH gh auth git-credential
 {{- else }}
-	helper = !PATH={{ .chezmoi.homeDir }}/.local/share/aquaproj-aqua/bin:$PATH gh auth git-credential
+	helper = !PATH={{ .chezmoi.homeDir }}/.local/bin:$PATH gh auth git-credential
 {{- end }}
 {{- if eq .chezmoi.os "darwin" }}
 [gpg]
