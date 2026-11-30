@@ -56,8 +56,13 @@ packages and `gh auth login` is how a new machine gets one. Instead,
 macOS (amd64 and arm64) and extracts `gh` to `~/.local/bin/gh`. This needs
 neither `sudo` nor a GitHub token. Renovate updates the pinned version.
 
-Git uses `gh auth git-credential` for `github.com` and `gist.github.com`, so
-run `gh auth login` once on each machine.
+Run `gh auth login` once on each machine. Git uses `gh auth git-credential`
+for `github.com` and `gist.github.com`, and aqua uses the same credential:
+aqua verifies GitHub Artifact Attestations by running its own copy of `gh`,
+which reads the credential that `gh auth login` stored. Since aqua v2.66.1 the
+verification fails instead of being skipped when unauthenticated requests hit
+the rate limit, so packages that aqua installs on first use may fail to
+install until you log in.
 
 ## T3 Code
 
