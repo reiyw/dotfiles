@@ -27,3 +27,25 @@ stripComponents = 1
 type = "git-repo"
 url = "https://gist.github.com/k16shikano/fd287c3133457c4fd8f5601d34aa817d.git"
 refreshPeriod = "168h"
+
+# gh comes from its release archive rather than aqua: aqua needs a GitHub
+# token to install packages, and gh is how a machine gets one
+# (`gh auth login`). Renovate bumps the version below.
+{{- $ghVersion := "2.106.0" }}{{/* renovate: datasource=github-releases depName=cli/cli */}}
+{{- $ghOS := "" }}
+{{- $ghExt := "" }}
+{{- if eq .chezmoi.os "linux" }}
+{{-   $ghOS = "linux" }}
+{{-   $ghExt = "tar.gz" }}
+{{- else if eq .chezmoi.os "darwin" }}
+{{-   $ghOS = "macOS" }}
+{{-   $ghExt = "zip" }}
+{{- end }}
+{{- if and $ghOS (has .chezmoi.arch (list "amd64" "arm64")) }}
+[".local/bin/gh"]
+type = "archive-file"
+url = "https://github.com/cli/cli/releases/download/v{{ $ghVersion }}/gh_{{ $ghVersion }}_{{ $ghOS }}_{{ .chezmoi.arch }}.{{ $ghExt }}"
+path = "bin/gh"
+stripComponents = 1
+executable = true
+{{- end }}

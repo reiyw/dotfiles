@@ -55,6 +55,17 @@
         "https://github\\.com/(?<depName>[^/]+/[^/]+)/archive/refs/tags/(?<currentValue>[^/\"]+)\\.tar\\.gz"
       ],
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "gh release archive fetched by chezmoi",
+      "managerFilePatterns": [
+        "/^\\.chezmoiexternal\\.toml$/"
+      ],
+      "matchStrings": [
+        "\\$ghVersion := \"(?<currentValue>[^\"]+)\" \\}\\}\\{\\{/\\* renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) \\*/\\}\\}"
+      ],
+      "extractVersionTemplate": "^v(?<version>.*)$"
     }
   ]
 }
