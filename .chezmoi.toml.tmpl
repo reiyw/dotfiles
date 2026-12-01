@@ -5,12 +5,15 @@ profile: what this machine is used for, which decides what it may receive.
   personal: a machine of my own
   lab:      a machine at the research institute
   work:     a machine at the company
-`chezmoi init` asks once and keeps the answer. Where it cannot ask (CI,
-unattended installs) and for Codespaces and dev containers, it is "work",
-which gets the least.
+`chezmoi init` asks once and keeps the answer. Codespaces and dev containers
+are always "work", which gets the least. Where it cannot ask (CI, unattended
+installs), the profile stays unset, which counts as "work" until
+run_before_00-choose-profile.sh.tmpl gets to ask.
 */ -}}
-{{- $profile := "work" -}}
-{{- if and (not $codespaces) (not $remoteContainers) -}}
+{{- $profile := "" -}}
+{{- if or $codespaces $remoteContainers -}}
+{{-   $profile = "work" -}}
+{{- else -}}
 {{-   if stdinIsATTY -}}
 {{-     $profile = promptChoiceOnce . "profile" "Machine profile" (list "personal" "lab" "work") -}}
 {{-   else if hasKey . "profile" -}}
@@ -29,11 +32,17 @@ from one `chezmoi apply` to the next with the sudo credential cache:
   none:      not installed ("work" machines, so that the tailnet never
              reaches work data, and other OSes; Codespaces and dev
              containers are always "work")
+While the profile is unset, the mode stays as it is ("none" on a new machine).
 A Linux machine that already has the package stays on "system" even when
 sudo is unavailable while `chezmoi init` runs.
 */ -}}
 {{- $tailscaleMode := "none" -}}
-{{- if eq $profile "work" -}}
+{{- if not $profile -}}
+{{- /* Not decided yet: install nothing new, but do not take it away either. */ -}}
+{{-   if hasKey . "tailscaleMode" -}}
+{{-     $tailscaleMode = .tailscaleMode -}}
+{{-   end -}}
+{{- else if eq $profile "work" -}}
 {{- /* Leave it "none". */ -}}
 {{- else if eq .chezmoi.os "darwin" -}}
 {{-   $tailscaleMode = "app" -}}
@@ -55,5 +64,7 @@ sourceDir = {{ .chezmoi.sourceDir | quote }}
 [data]
 codespaces = {{ $codespaces }}
 remoteContainers = {{ $remoteContainers }}
+{{- if $profile }}
 profile = {{ $profile | quote }}
+{{- end }}
 tailscaleMode = {{ $tailscaleMode | quote }}

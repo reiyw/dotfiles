@@ -55,15 +55,20 @@ reloads the systemd user manager; restart running services to pick it up.
 
 - `personal`: a machine of my own.
 - `lab`: a machine at the research institute.
-- `work`: a machine at the company. Also used where there is no terminal to ask
-  on (for example in CI), in Codespaces and in dev containers.
+- `work`: a machine at the company. Also used in Codespaces and dev containers.
 
 Templates test features, such as `.chezmoitemplates/agent-vault`, rather than
-the profile, so each feature's condition is written once. A machine set up
-before `profile` existed is treated like `work` until `chezmoi init` is run once,
-except that it keeps its `tailscaleMode`. To change the profile, edit
-`~/.config/chezmoi/chezmoi.toml` and run `chezmoi init --apply`, which also
-decides `tailscaleMode` again.
+the profile, so each feature's condition is written once.
+
+Where `profile` is unset, because the machine was set up before profiles existed
+or `chezmoi init` had no terminal to ask on, `chezmoi update` and `chezmoi apply`
+ask for it and stop before changing anything. Run `chezmoi init --apply` to
+continue: the answer cannot be used in the same run. Without a terminal, such as
+in CI, they print a warning and treat the machine like `work`, except that it
+keeps its `tailscaleMode`.
+
+To change the profile, edit `~/.config/chezmoi/chezmoi.toml` and run
+`chezmoi init --apply`, which also decides `tailscaleMode` again.
 
 ## GitHub CLI
 
