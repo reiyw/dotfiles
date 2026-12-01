@@ -1,0 +1,38 @@
+{{ if eq .chezmoi.os "linux" -}}
+#!/usr/bin/env bash
+# Run Obsidian Sync for ~/vaults/agents as a systemd user service on machines
+# that use the vault, and stop it on machines that do not.
+set -euo pipefail
+
+# /run/systemd/system exists only when systemd is PID 1. Check it first: dev
+# container images ship a fake systemctl that succeeds without systemd.
+if [[ ! -d /run/systemd/system ]] || ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Skipping Obsidian Sync: no systemd user manager is running." >&2
+    exit 0
+fi
+{{ if includeTemplate "agent-vault" . }}
+# Rerun, and so restart the service, when these change:
+# {{ include "dot_config/systemd/user/obsidian-sync.service.tmpl" | sha256sum }}
+# {{ include "run_onchange_after_01-install-pnpm-global-packages.sh.tmpl" | regexFind "obsidian-headless@[0-9.]+" }}
+# {{ include "aqua.yaml" | regexFind "nodejs/node@v[0-9]+" }}
+
+# Lingering keeps the service running while logged out. polkit usually lets
+# users enable it for themselves.
+loginctl enable-linger --no-ask-password "$(id -un)" 2>/dev/null || true
+
+systemctl --user daemon-reload
+systemctl --user enable obsidian-sync.service
+# A start that ExecCondition turns down still succeeds.
+systemctl --user restart obsidian-sync.service
+
+if ! systemctl --user is-active --quiet obsidian-sync.service; then
+    echo "Obsidian Sync is not running. See \"Agent vault\" in the dotfiles README to set it up." >&2
+fi
+{{ else }}
+# This machine does not use the vault. The unit file renders empty there, so
+# chezmoi deletes it; stop the service and drop the link that enables it.
+systemctl --user stop obsidian-sync.service 2>/dev/null || true
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/default.target.wants/obsidian-sync.service"
+systemctl --user daemon-reload
+{{ end -}}
+{{ end -}}

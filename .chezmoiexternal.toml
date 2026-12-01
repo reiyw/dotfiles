@@ -28,6 +28,26 @@ type = "git-repo"
 url = "https://gist.github.com/k16shikano/fd287c3133457c4fd8f5601d34aa817d.git"
 refreshPeriod = "168h"
 
+# Obsidian Connectors (https://obsidian.md/help/connectors). Renovate bumps the
+# tag in the URL. Each skill listed here also needs a link in dot_claude/skills
+# under the same condition and an entry in .chezmoiremove. obsidian-headless is
+# only for Linux, because elsewhere the desktop app does the syncing.
+{{- $obsidianSkills := list }}
+{{- if includeTemplate "agent-vault" . }}
+{{-   $obsidianSkills = list "obsidian-markdown" }}
+{{-   if eq .chezmoi.os "linux" }}
+{{-     $obsidianSkills = append $obsidianSkills "obsidian-headless" }}
+{{-   end }}
+{{- end }}
+{{- range $obsidianSkills }}
+[".agents/skills/{{ . }}"]
+type = "archive"
+url = "https://github.com/obsidianmd/obsidian-skills/archive/refs/tags/1.2.3.tar.gz"
+exact = true
+stripComponents = 5
+include = ["*/plugins/obsidian/skills/{{ . }}/**"]
+{{- end }}
+
 # gh comes from its release archive rather than aqua: aqua needs a GitHub
 # token to install packages, and gh is how a machine gets one
 # (`gh auth login`). Renovate bumps the version below.

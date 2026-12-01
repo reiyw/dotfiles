@@ -48,6 +48,22 @@ systemd user services (such as the T3 Code server) that do not read shell
 startup files see the same `PATH`. After that file changes, `chezmoi apply`
 reloads the systemd user manager; restart running services to pick it up.
 
+## Machine profiles
+
+`chezmoi init` asks what the machine is used for and stores the answer as
+`profile` in the chezmoi config:
+
+- `personal`: a machine of my own.
+- `lab`: a machine at the research institute.
+- `work`: a machine at the company. Also used where there is no terminal to ask
+  on (for example in CI), in Codespaces and in dev containers.
+
+Templates test features, such as `.chezmoitemplates/agent-vault`, rather than
+the profile, so each feature's condition is written once. A machine set up
+before `profile` existed is treated like `work` until `chezmoi init` is run once.
+To change the profile, edit `~/.config/chezmoi/chezmoi.toml` and run
+`chezmoi apply`.
+
 ## GitHub CLI
 
 `gh` is not installed with aqua, because aqua needs a GitHub token to install
@@ -139,9 +155,65 @@ In userspace mode:
 
 Agent skills are managed as chezmoi externals under `~/.agents/skills`. They are
 installed and refreshed automatically by `chezmoi apply`. Chezmoi also creates
-links under `~/.claude/skills` so Claude Code can discover the same skills.
+links under `~/.claude/skills` so Claude Code can discover the same skills. Codex
+and OpenCode read `~/.agents/skills` directly.
+
+`obsidian-markdown` and, on Linux, `obsidian-headless` from the
+[Obsidian Connectors](https://obsidian.md/help/connectors) are installed on
+machines that use the agent vault. They come from a tagged archive of
+[obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills),
+and Renovate updates the tag.
 
 Global agent instructions live in `~/.agents/AGENTS.md`. Chezmoi links
-`~/.codex/AGENTS.md` to it for Codex. For Claude Code, chezmoi adds the line
+`~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` to it for Codex and
+OpenCode. For Claude Code, chezmoi adds the line
 `@~/.agents/AGENTS.md` to `~/.claude/CLAUDE.md` and keeps any other lines in
 that file, so machine-specific instructions can stay there.
+
+## Agent vault
+
+`~/vaults/agents` is an Obsidian vault that agents on `personal` and `lab`
+machines share as a knowledge base. Agents read and write its files directly, as
+`~/.agents/AGENTS.md` tells them to, and Obsidian Sync carries the changes to
+the other machines. A `work` machine gets none of this: no instructions, no
+skills, no `ob` and no service.
+
+On Linux, `chezmoi apply` installs
+[Obsidian Headless](https://obsidian.md/help/headless) (`ob`) and the systemd
+user service `obsidian-sync.service`. Connecting a machine needs a login, so it
+is not automated. Create the vault once, in the desktop app or with
+`ob sync-create-remote --name agents --encryption end-to-end`, then run this on
+each Linux machine:
+
+```shell
+ob login
+mkdir -p ~/vaults/agents
+ob sync-setup --vault agents --path ~/vaults/agents --device-name "$(hostname)"
+ob sync-config --path ~/vaults/agents --conflict-strategy conflict
+systemctl --user restart obsidian-sync
+```
+
+- `--conflict-strategy conflict` keeps both versions of a note that two machines
+  changed, instead of merging them.
+- `ob` stores the login token and the vault key unencrypted, readable only by
+  the user, in `~/.config/obsidian-headless`.
+- The service holds a lock on the vault, so `ob sync` cannot run beside it. See
+  its log with `journalctl --user -u obsidian-sync`.
+- Deletions are synced too, and `ob` cannot restore a file. Use the version
+  history in the desktop app.
+
+On macOS, open `~/vaults/agents` in the desktop app and connect it to the same
+remote vault there. Do not sync the vault with both the app and `ob` on one
+machine. On a Linux machine where the app syncs it, do not run `ob sync-setup`;
+the service then does nothing.
+
+When a machine changes to `work`, `chezmoi apply` stops and removes the service
+but keeps `ob` and the vault. Remove those by hand, unlinking first so that the
+deletion is not synced:
+
+```shell
+ob sync-unlink --path ~/vaults/agents
+ob logout
+pnpm remove -g obsidian-headless
+rm -r ~/vaults/agents
+```

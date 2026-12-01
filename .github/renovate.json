@@ -27,7 +27,7 @@
       "customType": "regex",
       "description": "pnpm global packages pinned in chezmoi run_onchange script",
       "managerFilePatterns": [
-        "/^run_onchange_after_01-install-pnpm-global-packages\\.sh$/"
+        "/^run_onchange_after_01-install-pnpm-global-packages\\.sh\\.tmpl$/"
       ],
       "matchStrings": [
         "(?<depName>@?[^\\s@=]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
@@ -47,7 +47,7 @@
     },
     {
       "customType": "regex",
-      "description": "zsh plugins fetched as GitHub tag archives by chezmoi",
+      "description": "zsh plugins and agent skills fetched as GitHub tag archives by chezmoi",
       "managerFilePatterns": [
         "/^\\.chezmoiexternal\\.toml$/"
       ],

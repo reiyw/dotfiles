@@ -1,0 +1,20 @@
+{{ if and (eq .chezmoi.os "linux") (includeTemplate "agent-vault" .) -}}
+# Keeps ~/vaults/agents in sync through Obsidian Sync. PATH and
+# AQUA_GLOBAL_CONFIG, which ob needs to find node, come from
+# ~/.config/environment.d.
+[Unit]
+Description=Obsidian Sync for the vault shared by agents
+Documentation=https://obsidian.md/help/sync/headless
+
+[Service]
+# Do nothing on a machine where `ob sync-setup` has not been run.
+ExecCondition=%h/.local/share/pnpm/bin/ob sync-status --path %h/vaults/agents
+ExecStart=%h/.local/share/pnpm/bin/ob sync --continuous --path %h/vaults/agents
+Restart=on-failure
+RestartSec=30
+# 2: not logged in, or no encryption key. Retrying does not help.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target
+{{ end -}}

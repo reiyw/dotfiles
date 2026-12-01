@@ -1,0 +1,8 @@
+{{- /*
+"true" on machines that use the vault shared by agents (~/vaults/agents), and
+empty elsewhere: call it with . and test it with `if`. A machine whose config
+predates `profile` counts as one that does not.
+*/ -}}
+{{- if and (has (get . "profile") (list "personal" "lab")) (not .codespaces) (not .remoteContainers) (has .chezmoi.os (list "linux" "darwin")) -}}
+true
+{{- end -}}
