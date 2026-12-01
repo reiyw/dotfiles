@@ -5,12 +5,15 @@ profile: what this machine is used for, which decides what it may receive.
   personal: a machine of my own
   lab:      a machine at the research institute
   work:     a machine at the company
-`chezmoi init` asks once and keeps the answer. Where it cannot ask (CI,
-unattended installs) and for Codespaces and dev containers, it is "work",
-which gets the least.
+`chezmoi init` asks once and keeps the answer. Codespaces and dev containers
+are always "work", which gets the least. Where it cannot ask (CI, unattended
+installs), the profile stays unset, which counts as "work" until
+run_before_00-choose-profile.sh.tmpl gets to ask.
 */ -}}
-{{- $profile := "work" -}}
-{{- if and (not $codespaces) (not $remoteContainers) -}}
+{{- $profile := "" -}}
+{{- if or $codespaces $remoteContainers -}}
+{{-   $profile = "work" -}}
+{{- else -}}
 {{-   if stdinIsATTY -}}
 {{-     $profile = promptChoiceOnce . "profile" "Machine profile" (list "personal" "lab" "work") -}}
 {{-   else if hasKey . "profile" -}}
@@ -48,5 +51,7 @@ sourceDir = {{ .chezmoi.sourceDir | quote }}
 [data]
 codespaces = {{ $codespaces }}
 remoteContainers = {{ $remoteContainers }}
+{{- if $profile }}
 profile = {{ $profile | quote }}
+{{- end }}
 tailscaleMode = {{ $tailscaleMode | quote }}

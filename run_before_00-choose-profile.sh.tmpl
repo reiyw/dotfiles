@@ -1,0 +1,31 @@
+{{ if not (hasKey . "profile") -}}
+#!/usr/bin/env bash
+# Ask for this machine's profile when the config has none, so that
+# `chezmoi update` on a machine set up before profiles asks for it. Its name
+# sorts before the other run_before scripts, so nothing has been changed yet.
+set -euo pipefail
+
+if [[ ! -t 0 ]]; then
+    echo "No machine profile is set, so this machine is treated like \"work\"." >&2
+    echo "Run \`chezmoi init --apply\` in a terminal to choose one." >&2
+    exit 0
+fi
+
+# The chezmoi running this script holds the lock on the persistent state, so
+# give the nested one its own. That also rules out applying from here.
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+nested=("$CHEZMOI_EXECUTABLE" --source "$CHEZMOI_SOURCE_DIR" --persistent-state "$state/state.boltdb")
+
+echo "This machine has no profile yet." >&2
+"${nested[@]}" init || true
+
+# `chezmoi init` also succeeds when the prompt is interrupted.
+if [[ -n $("${nested[@]}" execute-template '{{ "{{ get . \"profile\" }}" }}') ]]; then
+    echo "The profile is saved. Stopping here, before anything is changed." >&2
+    echo "Run \`chezmoi init --apply\` to apply the dotfiles with it." >&2
+else
+    echo "No profile was chosen. Stopping here, before anything is changed." >&2
+fi
+exit 1
+{{ end -}}
