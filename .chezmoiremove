@@ -13,6 +13,14 @@
 .config/systemd/user/tailscaled.service
 {{- end }}
 
+{{- if not (includeTemplate "agent-vault" .) }}
+
+# Left behind when a machine stops using the vault shared by agents. The vault
+# itself is not touched.
+.agents/skills/obsidian-headless
+.agents/skills/obsidian-markdown
+{{- end }}
+
 # aqua's link to gh, left behind now that gh comes from .chezmoiexternal.toml.
 # It comes before ~/.local/bin in PATH and would hide the new gh.
 .local/share/aquaproj-aqua/bin/gh

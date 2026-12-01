@@ -1,6 +1,26 @@
 {{- $codespaces := env "CODESPACES" | not | not -}}
 {{- $remoteContainers := env "REMOTE_CONTAINERS" | not | not -}}
 {{- /*
+profile: what this machine is used for, which decides what it may receive.
+  personal: a machine of my own
+  lab:      a machine at the research institute
+  work:     a machine at the company
+`chezmoi init` asks once and keeps the answer. Codespaces and dev containers
+are always "work", which gets the least. Where it cannot ask (CI, unattended
+installs), the profile stays unset, which counts as "work" until
+run_before_00-choose-profile.sh.tmpl gets to ask.
+*/ -}}
+{{- $profile := "" -}}
+{{- if or $codespaces $remoteContainers -}}
+{{-   $profile = "work" -}}
+{{- else -}}
+{{-   if stdinIsATTY -}}
+{{-     $profile = promptChoiceOnce . "profile" "Machine profile" (list "personal" "lab" "work") -}}
+{{-   else if hasKey . "profile" -}}
+{{-     $profile = .profile -}}
+{{-   end -}}
+{{- end -}}
+{{- /*
 How tailscaled runs on Linux, decided once here so that it does not change
 from one `chezmoi apply` to the next with the sudo credential cache:
   system:    the distribution package and the tailscaled system service,
@@ -31,4 +51,7 @@ sourceDir = {{ .chezmoi.sourceDir | quote }}
 [data]
 codespaces = {{ $codespaces }}
 remoteContainers = {{ $remoteContainers }}
+{{- if $profile }}
+profile = {{ $profile | quote }}
+{{- end }}
 tailscaleMode = {{ $tailscaleMode | quote }}
