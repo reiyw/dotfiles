@@ -18,19 +18,26 @@ which gets the least.
 {{-   end -}}
 {{- end -}}
 {{- /*
-How tailscaled runs on Linux, decided once here so that it does not change
+How Tailscale is installed, decided once here so that it does not change
 from one `chezmoi apply` to the next with the sudo credential cache:
   system:    the distribution package and the tailscaled system service,
-             for machines where the user is root or can use sudo (member
-             of sudo, wheel or admin, or passwordless sudo)
+             for Linux machines where the user is root or can use sudo
+             (member of sudo, wheel or admin, or passwordless sudo)
   userspace: aqua's tailscaled as a systemd user service in userspace
-             networking mode, for machines without root
-  none:      not installed (other OSes, Codespaces and dev containers)
-A machine that already has the package stays on "system" even when sudo is
-unavailable while `chezmoi init` runs.
+             networking mode, for Linux machines without root
+  app:       the Tailscale app from Homebrew, on macOS
+  none:      not installed ("work" machines, so that the tailnet never
+             reaches work data, and other OSes; Codespaces and dev
+             containers are always "work")
+A Linux machine that already has the package stays on "system" even when
+sudo is unavailable while `chezmoi init` runs.
 */ -}}
 {{- $tailscaleMode := "none" -}}
-{{- if and (eq .chezmoi.os "linux") (not $codespaces) (not $remoteContainers) -}}
+{{- if eq $profile "work" -}}
+{{- /* Leave it "none". */ -}}
+{{- else if eq .chezmoi.os "darwin" -}}
+{{-   $tailscaleMode = "app" -}}
+{{- else if eq .chezmoi.os "linux" -}}
 {{-   $canSudo := output "sh" "-c" `
 if [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null; then
   echo yes

@@ -1,0 +1,4 @@
+{{- /* Kept in .chezmoitemplates because Renovate needs a name ending in aqua.yaml. */ -}}
+{{ if eq .tailscaleMode "userspace" -}}
+{{ template "tailscale.aqua.yaml" . }}
+{{- end -}}

@@ -1,4 +1,5 @@
-# Imported by ~/aqua.yaml. chezmoi installs this file only where tailscaled
+# Imported by ~/aqua.yaml as ~/.config/aqua/imports/tailscale.aqua.yaml, which
+# dot_config/aqua/imports renders. chezmoi installs it only where tailscaled
 # runs in userspace networking mode (tailscaleMode = "userspace"). Elsewhere the
 # tailscale command must come from the system package, which aqua's links in
 # PATH would otherwise hide.
