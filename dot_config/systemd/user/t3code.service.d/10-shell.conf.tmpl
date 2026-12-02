@@ -1,0 +1,13 @@
+{{- /*
+Make the T3 Code server start zsh in its integrated terminal. The terminal
+runs $SHELL without -l, and a systemd user service gets SHELL from passwd, so
+where chsh is unavailable it stays bash, and the zsh fallback in
+~/.bash_profile and ~/.profile never runs. Claude Code still uses bash through
+CLAUDE_CODE_SHELL. Without zsh this renders empty and chezmoi writes no file.
+*/ -}}
+{{- $zsh := lookPath "zsh" -}}
+{{- if $zsh -}}
+# Start zsh in T3 Code's integrated terminal; see the dotfiles README.
+[Service]
+Environment=SHELL={{ $zsh }}
+{{ end -}}
