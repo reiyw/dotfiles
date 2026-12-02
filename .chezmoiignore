@@ -11,6 +11,7 @@ install.sh
 
 {{- if ne .chezmoi.os "linux" }}
 .config/environment.d/
+.config/systemd/user/t3code.service.d/
 {{- end }}
 
 {{- if ne .tailscaleMode "userspace" }}

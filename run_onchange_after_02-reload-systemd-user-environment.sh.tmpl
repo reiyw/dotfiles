@@ -1,8 +1,9 @@
 {{ if eq .chezmoi.os "linux" -}}
 #!/usr/bin/env bash
-# Re-run the systemd user environment generators so that services started
-# from now on see the new environment.d settings.
+# Re-run the systemd user environment generators and reload unit files so that
+# services started from now on see the new environment.d settings and drop-ins.
 # environment.d hash: {{ includeTemplate "cli-env" "environment.d" | sha256sum }}
+# t3code.service drop-in hash: {{ includeTemplate "dot_config/systemd/user/t3code.service.d/10-shell.conf.tmpl" . | sha256sum }}
 set -eu
 
 # /run/systemd/system exists only when systemd is PID 1. Check it first: dev

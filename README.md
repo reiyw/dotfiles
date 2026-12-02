@@ -76,6 +76,14 @@ command to `~/.t3/bin/t3` and keeps its data in `~/.t3`, so a separately
 installed CLI would share that data at a different version. Such a machine
 gets T3 Code updates from the app.
 
+On Linux, `~/.config/systemd/user/t3code.service.d/10-shell.conf` sets
+`SHELL` to zsh for the T3 Code server, so its integrated terminal starts zsh.
+The terminal runs `$SHELL` without `-l`, and a systemd user service takes
+`SHELL` from passwd, so on machines where `chsh` is unavailable it would
+otherwise start bash, which skips the zsh fallback in `~/.bash_profile`.
+After this file changes, `chezmoi apply` reloads the systemd user manager;
+run `t3 service restart` to pick it up.
+
 ## Tailscale
 
 How Tailscale is installed on Linux depends on the `tailscaleMode` that
