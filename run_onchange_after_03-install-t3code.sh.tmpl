@@ -94,7 +94,16 @@ if [[ ! -e $launcher && ! -L $launcher ]]; then
     else
         wget -qO "$installer" https://t3.codes/install.sh
     fi
-    T3CODE_VERSION="$version" sh "$installer" </dev/null
+    # The installer downloads from GitHub Releases, which now and then answers
+    # with a transient 5xx. It fails before changing anything, so retry it.
+    for attempt in 1 2 3; do
+        T3CODE_VERSION="$version" sh "$installer" </dev/null && break
+        if ((attempt == 3)); then
+            exit 1
+        fi
+        echo "T3 Code install failed (attempt ${attempt}/3); retrying in $((attempt * 10))s." >&2
+        sleep $((attempt * 10))
+    done
 elif [[ -z $current_version ]] || version_gt "$pinned_version" "$current_version"; then
     # Without a terminal, `t3 update` updates the service but does not restart it.
     "$launcher" update "$pinned_version" </dev/null
