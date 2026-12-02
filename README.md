@@ -64,10 +64,11 @@ Where `profile` is unset, because the machine was set up before profiles existed
 or `chezmoi init` had no terminal to ask on, `chezmoi update` and `chezmoi apply`
 ask for it and stop before changing anything. Run `chezmoi init --apply` to
 continue: the answer cannot be used in the same run. Without a terminal, such as
-in CI, they treat the machine like `work` and print a warning.
+in CI, they print a warning and treat the machine like `work`, except that it
+keeps its `tailscaleMode`.
 
 To change the profile, edit `~/.config/chezmoi/chezmoi.toml` and run
-`chezmoi apply`.
+`chezmoi init --apply`, which also decides `tailscaleMode` again.
 
 ## GitHub CLI
 
@@ -99,32 +100,51 @@ gets T3 Code updates from the app.
 
 ## Tailscale
 
-How Tailscale is installed on Linux depends on the `tailscaleMode` that
-`chezmoi init` stores in the chezmoi config. It is decided once so that it does
-not change between runs with the sudo credential cache:
+Tailscale is installed on `personal` and `lab` machines, but not on `work`
+machines, so that the tailnet never reaches work data. How it is installed
+depends on the `tailscaleMode` that `chezmoi init` derives from the profile and
+stores in the chezmoi config. It is decided once so that it does not change
+between runs with the sudo credential cache:
 
-- `system` (root, a member of `sudo`, `wheel` or `admin`, passwordless `sudo`,
-  or Tailscale already installed): the installer installs Tailscale from its
-  package repository and enables the `tailscaled` system service, so
+- `system` (Linux; root, a member of `sudo`, `wheel` or `admin`, passwordless
+  `sudo`, or Tailscale already installed): the installer installs Tailscale from
+  its package repository and enables the `tailscaled` system service, so
   `apt-get upgrade` keeps it up to date. `chezmoi apply` asks for the `sudo`
   password if it needs one; if `sudo` fails, the script fails and the next
   `chezmoi apply` tries again.
-- `userspace` (no root): aqua installs `tailscale` and `tailscaled`, and
+- `userspace` (Linux; no root): aqua installs `tailscale` and `tailscaled`, and
   `tailscaled` runs as the systemd user service
   `~/.config/systemd/user/tailscaled.service` in
   [userspace networking mode](https://tailscale.com/kb/1112/userspace-networking).
   The package is listed in `~/.config/aqua/imports/tailscale.aqua.yaml`, which
   only these machines get, so aqua's link never hides the system `tailscale`
   elsewhere.
-- `none`: Codespaces, dev containers and non-Linux systems.
-
-On macOS, the installer installs the Tailscale app with Homebrew.
+- `app` (macOS): the installer installs the Tailscale app with Homebrew.
+- `none`: `work` machines and other systems.
 
 To change the mode, for example after gaining `sudo`, run `chezmoi init` again
 or edit `tailscaleMode` in `~/.config/chezmoi/chezmoi.toml`. Moving from
 `userspace` to `system` stops and removes the user service. Machines set up
 before `tailscaleMode` existed need `chezmoi init` (or `chezmoi apply --init`)
 once.
+
+Moving to `none` does not uninstall Tailscale. On a machine that becomes `work`,
+log out and remove it by hand, over a connection that does not use the tailnet.
+In `userspace` mode, do this before changing the profile, because the next
+`chezmoi apply` deletes the unit file, the aqua package list and the `tailscale`
+alias:
+
+```shell
+# system
+sudo tailscale logout
+sudo apt-get purge tailscale
+# userspace
+tailscale logout
+systemctl --user disable --now tailscaled
+```
+
+On macOS, log out in the Tailscale app and run
+`brew uninstall --cask tailscale-app`.
 
 Joining the tailnet needs a browser login, so it is not automated. Run this
 once and open the URL it prints:

@@ -1,4 +1,4 @@
-{{ if ne .tailscaleMode "none" -}}
+{{ if or (eq .tailscaleMode "system") (eq .tailscaleMode "userspace") -}}
 #!/usr/bin/env bash
 # Set up tailscaled the way .chezmoi.toml.tmpl chose for this machine
 # (tailscaleMode = {{ .tailscaleMode }}).
@@ -60,8 +60,7 @@ fi
 
 # A machine that was in userspace mode before still runs aqua's tailscaled
 # as a user service, which would be a second node in the tailnet.
-# .chezmoiremove deletes its unit file; stop it and drop the link that
-# enables it.
+# chezmoi deletes its unit file; stop it and drop the link that enables it.
 if systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user stop tailscaled 2>/dev/null || true
     rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/default.target.wants/tailscaled.service"
@@ -76,7 +75,7 @@ login_note="With --operator, later \`tailscale\` commands work without sudo."
 # in ~/.config/aqua/imports/tailscale.aqua.yaml, which Renovate updates.
 #
 # Rerun when the unit changes:
-# {{ include "dot_config/systemd/user/tailscaled.service" | sha256sum }}
+# {{ include "dot_config/systemd/user/tailscaled.service.tmpl" | sha256sum }}
 
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "Skipping Tailscale: no systemd user manager is running." >&2

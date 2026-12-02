@@ -25,7 +25,9 @@ cask "logi-options-plus"
 cask "nikitabobko/tap/aerospace"
 cask "obsidian"
 cask "raycast"
+{{- if eq .tailscaleMode "app" }}
 cask "tailscale-app"
+{{- end }}
 cask "thunderbird"
 EOF
 

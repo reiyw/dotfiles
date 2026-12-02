@@ -1,3 +1,4 @@
+{{ if eq .tailscaleMode "userspace" -}}
 # tailscaled for machines without root (tailscaleMode = "userspace").
 #
 # Userspace networking needs no TUN device: connections from the tailnet to
@@ -21,3 +22,4 @@ Restart=on-failure
 
 [Install]
 WantedBy=default.target
+{{ end -}}

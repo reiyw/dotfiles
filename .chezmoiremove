@@ -5,14 +5,6 @@
 .zcompdump.zwc
 .zcompdump.zwc.old
 
-{{- if ne .tailscaleMode "userspace" }}
-# Left behind when a machine moves from userspace tailscaled to the system
-# package; aqua's tailscale would otherwise hide the system one in PATH. The
-# install script stops the user service.
-.config/aqua/imports/tailscale.aqua.yaml
-.config/systemd/user/tailscaled.service
-{{- end }}
-
 {{- if not (includeTemplate "agent-vault" .) }}
 
 # Left behind when a machine stops using the vault shared by agents. The vault
