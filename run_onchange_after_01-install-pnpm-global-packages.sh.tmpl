@@ -6,7 +6,7 @@ export AQUA_GLOBAL_CONFIG="$HOME/aqua.yaml"
 export PNPM_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/pnpm"
 export PATH="$PNPM_HOME/bin:$PATH"
 
-pnpm add -g @openai/codex@0.172.0
+pnpm add -g @openai/codex@0.173.0
 {{- if and (eq .chezmoi.os "linux") (includeTemplate "agent-vault" .) }}
 
 # Obsidian Headless (`ob`). pnpm skips build scripts by default, and without
