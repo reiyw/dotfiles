@@ -51,7 +51,7 @@ include = ["*/plugins/obsidian/skills/{{ . }}/**"]
 # gh comes from its release archive rather than aqua: aqua needs a GitHub
 # token to install packages, and gh is how a machine gets one
 # (`gh auth login`). Renovate bumps the version below.
-{{- $ghVersion := "2.106.0" }}{{/* renovate: datasource=github-releases depName=cli/cli */}}
+{{- $ghVersion := "2.106.1" }}{{/* renovate: datasource=github-releases depName=cli/cli */}}
 {{- $ghOS := "" }}
 {{- $ghExt := "" }}
 {{- if eq .chezmoi.os "linux" }}
