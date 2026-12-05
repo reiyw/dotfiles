@@ -4,4 +4,4 @@
 # tailscale command must come from the system package, which aqua's links in
 # PATH would otherwise hide.
 packages:
-- name: tailscale/tailscale@v1.106.1
+- name: tailscale/tailscale@v1.106.4
