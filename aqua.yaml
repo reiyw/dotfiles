@@ -18,7 +18,7 @@ packages:
   command_aliases:
   - command: bazelisk
     alias: bazel
-- name: bufbuild/buf@v1.75.0
+- name: bufbuild/buf@v1.76.0
 - name: BurntSushi/ripgrep@16.0.0
 - name: Byron/dua-cli@v3.0.3
 - name: casey/just@1.59.0
