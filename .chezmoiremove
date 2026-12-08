@@ -16,3 +16,9 @@
 # aqua's link to gh, left behind now that gh comes from .chezmoiexternal.toml.
 # It comes before ~/.local/bin in PATH and would hide the new gh.
 .local/share/aquaproj-aqua/bin/gh
+{{- if eq .chezmoi.os "linux" }}
+
+# Renamed to 999-cli-tools.conf so /usr/lib/environment.d/99-environment.conf
+# does not overwrite PATH after it.
+.config/environment.d/10-cli-tools.conf
+{{- end }}
