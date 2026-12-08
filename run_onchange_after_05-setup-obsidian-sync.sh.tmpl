@@ -1,6 +1,6 @@
 {{ if eq .chezmoi.os "linux" -}}
 #!/usr/bin/env bash
-# Run Obsidian Sync for ~/vaults/agents as a systemd user service on machines
+# Run Obsidian Sync for ~/vaults/homelab as a systemd user service on machines
 # that use the vault, and stop it on machines that do not.
 set -euo pipefail
 
@@ -26,7 +26,7 @@ systemctl --user enable obsidian-sync.service
 systemctl --user restart obsidian-sync.service
 
 if ! systemctl --user is-active --quiet obsidian-sync.service; then
-    echo "Obsidian Sync is not running. See \"Agent vault\" in the dotfiles README to set it up." >&2
+    echo "Obsidian Sync is not running. See \"Homelab vault\" in the dotfiles README to set it up." >&2
 fi
 {{ else }}
 # This machine does not use the vault. The unit file renders empty there, so

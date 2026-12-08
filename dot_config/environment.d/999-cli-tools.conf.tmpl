@@ -1,0 +1,7 @@
+# Put the CLI tools installed by these dotfiles on PATH for systemd user
+# services such as t3code.service and obsidian-sync.service, which do not read
+# shell startup files. Named 999-* so it runs after /usr/lib/environment.d/
+# 99-environment.conf (/etc/environment) and 990-snapd.conf, which otherwise
+# overwrite PATH. Rendered from .chezmoitemplates/cli-env in the dotfiles
+# repository.
+{{ includeTemplate "cli-env" "environment.d" }}

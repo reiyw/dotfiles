@@ -1,5 +1,5 @@
 {{- /*
-"true" on machines that use the vault shared by agents (~/vaults/agents), and
+"true" on machines that use the shared homelab vault (~/vaults/homelab), and
 empty elsewhere: call it with . and test it with `if`. A machine whose config
 predates `profile` counts as one that does not.
 */ -}}

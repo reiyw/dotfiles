@@ -43,7 +43,7 @@ and the `T3CODE_TELEMETRY_ENABLED=false` and `T3CODE_OTEL_SDK_DISABLED=true`
 switches that turn off T3 Code's telemetry)
 is defined once in
 `.chezmoitemplates/cli-env`. It is rendered into `~/.zshrc`, `~/.bashrc`,
-`~/.profile` and, on Linux, `~/.config/environment.d/10-cli-tools.conf`, so
+`~/.profile` and, on Linux, `~/.config/environment.d/999-cli-tools.conf`, so
 systemd user services (such as the T3 Code server) that do not read shell
 startup files see the same `PATH`. After that file changes, `chezmoi apply`
 reloads the systemd user manager; restart running services to pick it up.
@@ -203,10 +203,11 @@ OpenCode. For Claude Code, chezmoi adds the line
 `@~/.agents/AGENTS.md` to `~/.claude/CLAUDE.md` and keeps any other lines in
 that file, so machine-specific instructions can stay there.
 
-## Agent vault
+## Homelab vault
 
-`~/vaults/agents` is an Obsidian vault that agents on `personal` and `lab`
-machines share as a knowledge base. Agents read and write its files directly, as
+`~/vaults/homelab` is an Obsidian vault shared by humans and agents across
+`personal` and `lab` machines as a mutable workspace (WIP notes, experiment
+journals, handoffs). Agents read and write its files directly, as
 `~/.agents/AGENTS.md` tells them to, and Obsidian Sync carries the changes to
 the other machines. A `work` machine gets none of this: no instructions, no
 skills, no `ob` and no service.
@@ -215,14 +216,14 @@ On Linux, `chezmoi apply` installs
 [Obsidian Headless](https://obsidian.md/help/headless) (`ob`) and the systemd
 user service `obsidian-sync.service`. Connecting a machine needs a login, so it
 is not automated. Create the vault once, in the desktop app or with
-`ob sync-create-remote --name agents --encryption end-to-end`, then run this on
+`ob sync-create-remote --name homelab --encryption end-to-end`, then run this on
 each Linux machine:
 
 ```shell
 ob login
-mkdir -p ~/vaults/agents
-ob sync-setup --vault agents --path ~/vaults/agents --device-name "$(hostname)"
-ob sync-config --path ~/vaults/agents --conflict-strategy conflict
+mkdir -p ~/vaults/homelab
+ob sync-setup --vault homelab --path ~/vaults/homelab --device-name "$(hostname)"
+ob sync-config --path ~/vaults/homelab --conflict-strategy conflict
 systemctl --user restart obsidian-sync
 ```
 
@@ -235,7 +236,7 @@ systemctl --user restart obsidian-sync
 - Deletions are synced too, and `ob` cannot restore a file. Use the version
   history in the desktop app.
 
-On macOS, open `~/vaults/agents` in the desktop app and connect it to the same
+On macOS, open `~/vaults/homelab` in the desktop app and connect it to the same
 remote vault there. Do not sync the vault with both the app and `ob` on one
 machine. On a Linux machine where the app syncs it, do not run `ob sync-setup`;
 the service then does nothing.
@@ -245,8 +246,8 @@ but keeps `ob` and the vault. Remove those by hand, unlinking first so that the
 deletion is not synced:
 
 ```shell
-ob sync-unlink --path ~/vaults/agents
+ob sync-unlink --path ~/vaults/homelab
 ob logout
 pnpm remove -g obsidian-headless
-rm -r ~/vaults/agents
+rm -r ~/vaults/homelab
 ```
