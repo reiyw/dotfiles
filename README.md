@@ -186,7 +186,7 @@ In userspace mode:
 
 ## Agent skills
 
-Agent skills are managed as chezmoi externals under `~/.agents/skills`. They are
+Agent skills live under `~/.agents/skills`. Most are chezmoi externals,
 installed and refreshed automatically by `chezmoi apply`. Chezmoi also creates
 links under `~/.claude/skills` so Claude Code can discover the same skills. Codex
 and OpenCode read `~/.agents/skills` directly.
@@ -196,6 +196,12 @@ and OpenCode read `~/.agents/skills` directly.
 machines that use the agent vault. They come from a tagged archive of
 [obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills),
 and Renovate updates the tag.
+
+Skills meant to be customized are copied into this repository under
+`dot_agents/skills` instead of being fetched as externals, and are edited in
+place. Each one also needs a link in `dot_claude/skills`. `grilling` comes from
+[mattpocock/skills](https://github.com/mattpocock/skills/tree/72188b29f453b07d5759c56e303e1542cb1cea92/skills/productivity/grilling)
+at commit `72188b2`, with its MIT license kept beside it.
 
 Global agent instructions live in `~/.agents/AGENTS.md`. Chezmoi links
 `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` to it for Codex and
