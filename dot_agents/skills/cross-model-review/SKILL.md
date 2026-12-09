@@ -9,12 +9,12 @@ The reviewer follows `evidence-oriented-code-review`. This skill covers the requ
 
 ## 1. Choose the reviewer
 
-Unless the user names one:
+Unless the user names one, use the first of these whose model wrote no substantial part of the change:
 
-| The change was written by | Reviewer (`target`) |
-| --- | --- |
-| a GPT model, wholly or in substantial part | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` |
-| any other model | `{providerInstanceId: "codex", model: "gpt-6.2-sol", options: {reasoningEffort: "high"}}` |
+1. `{providerInstanceId: "codex", model: "gpt-6.2-sol", options: {reasoningEffort: "high"}}`
+2. `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}`
+
+Count a model family as one: a change by any GPT model rules out the first. If both are ruled out, ask the user. A change written by a person rules out neither.
 
 Tell who wrote it from your own model if you wrote it; otherwise from commit trailers (`Co-Authored-By`), the PR body's generator line, or the T3 thread that made it (`t3_thread_read`). If none of these tells you, ask the user who wrote it rather than guess: a wrong guess can pick the author's own model. If the chosen provider or model is not available in `orchestrator_capabilities`, say so and ask; do not switch on your own.
 
@@ -54,6 +54,6 @@ The reviewer can be wrong in the same confident tone as when it is right. Check 
 - **Pre-existing issues**: report them; do not fix them in this change unless asked.
 - Skim **Dismissed** for anything whose counterevidence does not hold.
 
-To re-review after fixes, start a new `delegate_task` with the re-review part of the brief filled in; never send it to the old child with `t3_thread_send`. Re-review when you changed behavior in response to a blocking finding, or when the user asks; a fixed typo does not need one.
+To re-review after fixes, start a new `delegate_task` with the re-review part of the brief filled in; never send it to the old child with `t3_thread_send`. Re-review when you changed behavior in response to a blocking finding, or when the user asks; a fixed typo does not need one. Each fix can draw new findings on itself; if a second re-review still has blocking findings, report them to the user instead of starting a third.
 
 Report to the user in their language: the reviewer used, the outcome, what you fixed, what you rejected and why, and what remains open.
