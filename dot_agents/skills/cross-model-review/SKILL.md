@@ -51,7 +51,7 @@ The reviewer can be wrong in the same confident tone as when it is right. Check 
 
 - **Confirmed findings**: fix them yourself when small and inside the change's scope. Ask the user before a fix that changes design or scope.
 - **Findings you reject**: keep the counterevidence (`path:line`, a command's output); it goes to the user and to any re-review.
-- **Accepted risks (won't fix)**: a finding that can occur, but only outside the failure model or with a fix out of proportion to the realistic risk (a write-ahead log, a rollback state machine, a hand-written parser), is not fixed on your own. Each such fix tends to open failure windows of its own for the next round to find. Leave it out when the brief's failure model already excludes it; otherwise ask the user. Pass it to any re-review as an accepted trade-off.
+- **Accepted risks (won't fix)**: a finding that can occur, but only outside the failure model or with a fix out of proportion to the realistic risk (a write-ahead log, a rollback state machine, a hand-written parser), is not fixed on your own. Each such fix tends to open failure windows of its own for the next round to find. Accept it yourself when the brief's failure model already excludes it; otherwise ask the user. Pass it to any re-review as an accepted trade-off.
 - **Unresolved items**: run the named command if it is cheap and safe on this machine, otherwise pass it on to the user.
 - **Pre-existing issues**: report them; do not fix them in this change unless asked.
 - Skim **Dismissed** for anything whose counterevidence does not hold.
