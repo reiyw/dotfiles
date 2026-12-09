@@ -4,6 +4,7 @@
 ## Pull requests
 
 - Base each pull request on `main`, independent of other unmerged ones. Stack one on another (with `gh stack`) only when it cannot be written without the other; when the one below is merged, update the rest with `gh stack rebase`, not by merging `main`: with squash merges, the old commits would stay behind.
+- Run `gh stack` non-interactively so it does not open a TUI or prompt and hang in a PTY (`< /dev/null` does not prevent this): pass `--json` or `--short` to `gh stack view`, `--auto` to `gh stack submit`, `--yes` to `gh stack merge`, and explicit arguments to `gh stack init` and `gh stack checkout`; avoid interactive-only subcommands (`gh stack switch`, `gh stack modify`).
 {{- if not (has (get . "profile") (list "personal" "lab")) }}
 - Open pull requests as drafts, and leave them as drafts even after their checks pass: the user approves them and marks them ready for review. Run `gh pr ready` only when the user asks you to.
 {{- end }}
