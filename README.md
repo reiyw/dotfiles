@@ -207,10 +207,8 @@ place. Each one also needs a link in `dot_claude/skills`. `grilling` comes from
 at commit `72188b2`, with its MIT license kept beside it.
 
 Global agent instructions live in `~/.agents/AGENTS.md`. Chezmoi links
-`~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` to it for Codex and
-OpenCode. For Claude Code, chezmoi adds the line
-`@~/.agents/AGENTS.md` to `~/.claude/CLAUDE.md` and keeps any other lines in
-that file, so machine-specific instructions can stay there.
+`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`
+to it for Claude Code, Codex and OpenCode.
 
 ## Homelab vault
 
