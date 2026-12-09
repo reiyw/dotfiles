@@ -186,10 +186,11 @@ In userspace mode:
 
 ## Agent skills
 
-Agent skills live under `~/.agents/skills`. Most are chezmoi externals,
-installed and refreshed automatically by `chezmoi apply`. Chezmoi also creates
-links under `~/.claude/skills` so Claude Code can discover the same skills. Codex
-and OpenCode read `~/.agents/skills` directly.
+Agent skills live under `~/.agents/skills`. Third-party skills are chezmoi
+externals, installed and refreshed automatically by `chezmoi apply`; the rest
+live in this repository under `dot_agents/skills`. Chezmoi also creates links
+under `~/.claude/skills` so Claude Code can discover the same skills. Codex and
+OpenCode read `~/.agents/skills` directly.
 
 `obsidian-markdown` and, on Linux, `obsidian-headless` from the
 [Obsidian Connectors](https://obsidian.md/help/connectors) are installed on
@@ -200,9 +201,11 @@ and Renovate updates the tag.
 [yomiyasu](https://github.com/nanaism/yomiyasu), for revising Japanese text,
 comes from a tagged archive of that repository, and Renovate updates the tag.
 
-Skills meant to be customized are copied into this repository under
-`dot_agents/skills` instead of being fetched as externals, and are edited in
-place. Each one also needs a link in `dot_claude/skills`. `grilling` comes from
+Skills in `dot_agents/skills` are edited in place, and each one also needs a
+link in `dot_claude/skills`. `cross-model-review` has another model review a change through T3 Code's
+`delegate_task`, and the reviewer follows `evidence-oriented-code-review`; the
+first stops when the tool is missing, so both are installed everywhere.
+`grilling` is copied from
 [mattpocock/skills](https://github.com/mattpocock/skills/tree/72188b29f453b07d5759c56e303e1542cb1cea92/skills/productivity/grilling)
 at commit `72188b2`, with its MIT license kept beside it.
 
