@@ -33,11 +33,12 @@ Review this change. Follow <absolute path of $HOME>/.agents/skills/evidence-orie
 Target: <repository path>, <base>...<head> (SHAs), or the working tree on top of <sha>. PR: <URL, if any>.
 Intent: <what the change is meant to do, from the user's request or the PR description; 1-5 sentences>.
 Policies: <AGENTS.md / CLAUDE.md paths that apply>.
+<Optional> Failure model / non-goals: <one line, e.g. "normal lifecycle only; crash atomicity against SIGKILL between arbitrary syscalls is a non-goal">.
 Constraints:
 - Do not modify files, commit, push, comment, or take any external action.
 - Do not start builds or test suites (Bazel, cargo, npm test, ...); they compete with the requester for memory and disk. Read-only commands (git, rg, reading files, reading CI logs) are fine. Name any run that would settle a candidate under Unresolved.
 - Work alone; do not start subagents.
-<Re-review only: prior findings by ID, what changed since (commit SHAs), and the objections with their evidence.>
+<Re-review only: the previously reviewed head (<prev_head>), prior findings by ID, what changed since (commit SHAs), the objections with their evidence, and accepted trade-offs.>
 ```
 
 Paste full SHAs from `git rev-parse`; do not type or shorten them. Give the facts, not your suspicions: do not say where you think bugs are or that the change is fine, so the reviewer is not anchored on your reading. Expand `$HOME` yourself; the reviewer may not.
@@ -50,10 +51,11 @@ The reviewer can be wrong in the same confident tone as when it is right. Check 
 
 - **Confirmed findings**: fix them yourself when small and inside the change's scope. Ask the user before a fix that changes design or scope.
 - **Findings you reject**: keep the counterevidence (`path:line`, a command's output); it goes to the user and to any re-review.
+- **Accepted risks (won't fix)**: a finding that can occur, but only outside the failure model or with a fix out of proportion to the realistic risk (a write-ahead log, a rollback state machine, a hand-written parser), is not fixed on your own. Each such fix tends to open failure windows of its own for the next round to find. Leave it out when the brief's failure model already excludes it; otherwise ask the user. Pass it to any re-review as an accepted trade-off.
 - **Unresolved items**: run the named command if it is cheap and safe on this machine, otherwise pass it on to the user.
 - **Pre-existing issues**: report them; do not fix them in this change unless asked.
 - Skim **Dismissed** for anything whose counterevidence does not hold.
 
 To re-review after fixes, start a new `delegate_task` with the re-review part of the brief filled in; never send it to the old child with `t3_thread_send`. Re-review when you changed behavior in response to a blocking finding, or when the user asks; a fixed typo does not need one. Each fix can draw new findings on itself; if a second re-review still has blocking findings, report them to the user instead of starting a third.
 
-Report to the user in their language: the reviewer used, the outcome, what you fixed, what you rejected and why, and what remains open.
+Report to the user in their language: the reviewer used, the outcome, what you fixed, what you rejected and why, what you accepted as risk, and what remains open.

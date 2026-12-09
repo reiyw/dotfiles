@@ -31,6 +31,7 @@ Start with overall design before local details. Select perspectives according to
 
 - Compare the implementation to the stated problem and expected behavior. Identify unnecessary complexity, duplicated capabilities, broken architectural boundaries, and avoidable coupling.
 - Look for concrete costs or regressions, not aesthetic preferences. Compare with existing alternatives only if they satisfy the same requirements.
+- Count defensive machinery added for a narrow edge case (a hand-rolled log, a recovery state machine, a custom parser) as a design cost: it brings failure windows of its own, which invite yet more defense.
 
 ### B. Correctness and execution
 
@@ -61,7 +62,7 @@ For each meaningful candidate, ask both questions:
 1. What concrete evidence establishes that the defect can occur?
 2. What concrete evidence establishes that it cannot occur under the relevant conditions?
 
-Read the actual guards, callers, callees, configuration, contracts and base revision when necessary. Do not infer missing validation from an incomplete diff; equally, do not assume an unseen caller handles the problem. A plausible reachable counterexample is sufficient for a bug; universal failure is not required.
+Read the actual guards, callers, callees, configuration, contracts and base revision when necessary. Do not infer missing validation from an incomplete diff; equally, do not assume an unseen caller handles the problem. A counterexample reachable under realistic workloads and the request's failure model (without one, the failures the code is plausibly expected to handle) is sufficient for a bug; universal failure is not required. Synthetic fault injection (a signal or kill between two arbitrary instructions, a second fault during error recovery, a syscall patched to fail at one exact point) is not such a trigger: unless the change explicitly promises crash atomicity or transactional behavior, report what it shows as non-blocking at most.
 
 Classify:
 
@@ -77,7 +78,7 @@ For maintainability findings, evidence may be a demonstrated duplication, violat
 
 ## 4. Re-reviews
 
-When the request lists prior findings (by ID), what was changed, and the author's objections, check each prior finding against the new revision and the objection's evidence: mark it resolved, withdrawn (the objection's evidence holds), or maintained (with evidence the objection does not answer). Keep the prior IDs. Do not re-raise a candidate the author refuted unless you have new evidence. Review the new changes as in sections 1 to 3, numbering new findings after the highest prior ID.
+When the request lists prior findings (by ID), what was changed, and the author's objections, check each prior finding against the new revision and the objection's evidence: mark it resolved, withdrawn (the objection's evidence holds), or maintained (with evidence the objection does not answer). Keep the prior IDs. Do not re-raise a candidate the author refuted unless you have new evidence. Review the new changes as in sections 1 to 3, numbering new findings after the highest prior ID. Limit new exploration to `<prev_head>...<head>` and its direct interactions; raise a new finding on code unchanged since the prior review only for a missed Critical or High issue. Do not re-raise an accepted trade-off the request lists unless you have evidence its risk is higher than the request assumes.
 
 ## 5. Decide and report
 
@@ -88,7 +89,7 @@ Report only confirmed, actionable findings as findings. Prioritize by realistic 
 - Medium: meaningful localized defect or concrete code-health regression.
 - Low: actionable small issue worth addressing; omit mere nits.
 
-Severity and blocking status are separate. Do not impose a fixed finding quota. Consolidate duplicates and avoid repeating CI diagnostics unless they provide essential context.
+Mark a finding blocking only when it is Critical or High with a realistic trigger, or breaks an explicit contract or an existing test. Other Medium and Low findings, and failures that need synthetic fault injection or several simultaneous faults, are non-blocking. Do not impose a fixed finding quota. Consolidate duplicates and avoid repeating CI diagnostics unless they provide essential context.
 
 Reply with these sections, in this order. The requester reads and verifies each item, so make every one self-contained. Give paths relative to the repository root: your checkout may be a temporary worktree the requester does not use. Keep the section names and IDs below as written, whatever language you reply in.
 
