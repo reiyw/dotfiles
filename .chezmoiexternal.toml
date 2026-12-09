@@ -23,10 +23,14 @@ url = "https://github.com/zsh-users/zsh-autosuggestions/archive/refs/tags/v0.7.1
 exact = true
 stripComponents = 1
 
-[".agents/skills/fd287c3133457c4fd8f5601d34aa817d"]
-type = "git-repo"
-url = "https://gist.github.com/k16shikano/fd287c3133457c4fd8f5601d34aa817d.git"
-refreshPeriod = "168h"
+# yomiyasu (https://github.com/nanaism/yomiyasu) for revising Japanese text.
+# Renovate bumps the tag in the URL.
+[".agents/skills/yomiyasu"]
+type = "archive"
+url = "https://github.com/nanaism/yomiyasu/archive/refs/tags/v3.5.0.tar.gz"
+exact = true
+stripComponents = 3
+include = ["*/skills/yomiyasu/**"]
 
 # Obsidian Connectors (https://obsidian.md/help/connectors). Renovate bumps the
 # tag in the URL. Each skill listed here also needs a link in dot_claude/skills

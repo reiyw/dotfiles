@@ -13,6 +13,10 @@
 .agents/skills/obsidian-markdown
 {{- end }}
 
+# japanese-tech-writing from a gist, replaced by yomiyasu.
+.agents/skills/fd287c3133457c4fd8f5601d34aa817d
+.claude/skills/fd287c3133457c4fd8f5601d34aa817d
+
 # aqua's link to gh, left behind now that gh comes from .chezmoiexternal.toml.
 # It comes before ~/.local/bin in PATH and would hide the new gh.
 .local/share/aquaproj-aqua/bin/gh

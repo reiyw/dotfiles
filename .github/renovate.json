@@ -15,6 +15,13 @@
       "allowedVersions": "<0.26.0"
     },
     {
+      "description": "Review each yomiyasu release before it reaches the agents, since it ships scripts the agents run",
+      "matchPackageNames": [
+        "nanaism/yomiyasu"
+      ],
+      "automerge": false
+    },
+    {
       "description": "Avoid freshly published npm releases",
       "matchDatasources": [
         "npm"
