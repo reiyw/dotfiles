@@ -5,7 +5,7 @@
 
 - Base each pull request on `main`, independent of other unmerged ones. Stack one on another (with `gh stack`) only when it cannot be written without the other; when the one below is merged, update the rest with `gh stack rebase`, not by merging `main`: with squash merges, the old commits would stay behind.
 {{- if not (has (get . "profile") (list "personal" "lab")) }}
-- Open pull requests as drafts, and mark them ready for review (`gh pr ready`) once their checks pass.
+- Open pull requests as drafts, and leave them as drafts even after their checks pass: the user approves them and marks them ready for review. Run `gh pr ready` only when the user asks you to.
 {{- end }}
 - A pull request you open or push to is not done until its checks pass on your last push. Wait for them with what your harness offers (T3's `watch_pull_request`), otherwise `gh pr checks <number> --watch`. When one fails, read its log (`gh run view <run-id> --log-failed`), fix the cause on the same branch, and push again. Do not skip or weaken a check to make it pass; if the fix is outside the pull request's scope, or the failure is the runner's and not the change's, say so instead of pushing a workaround. Hand back with the checks' final state.
 
