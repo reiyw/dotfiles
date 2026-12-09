@@ -78,7 +78,7 @@ For maintainability findings, evidence may be a demonstrated duplication, violat
 
 ## 4. Re-reviews
 
-When the request lists prior findings (by ID), what was changed, and the author's objections, check each prior finding against the new revision and the objection's evidence: mark it resolved, withdrawn (the objection's evidence holds), or maintained (with evidence the objection does not answer). Keep the prior IDs. Do not re-raise a candidate the author refuted unless you have new evidence. Review the new changes as in sections 1 to 3, numbering new findings after the highest prior ID. Limit new exploration to `<prev_head>...<head>` and its direct interactions; raise a new finding on code unchanged since the prior review only for a missed Critical or High issue. Do not re-raise an accepted trade-off the request lists unless you have evidence its risk is higher than the request assumes.
+When the request lists prior findings (by ID), what was changed, and the author's objections, check each prior finding against the new revision and the objection's evidence: mark it resolved, withdrawn (the objection's evidence holds), or maintained (with evidence the objection does not answer). Keep the prior IDs. Do not re-raise a candidate the author refuted or the prior review dismissed unless you have new evidence. Review the new changes as in sections 1 to 3, numbering new findings after the highest prior ID. Limit new exploration to `<prev_head>...<head>` and its direct interactions; raise a new finding on code unchanged since the prior review only for a missed Critical or High issue. Do not re-raise an accepted trade-off the request lists unless you have evidence its risk is higher than the request assumes.
 
 ## 5. Decide and report
 

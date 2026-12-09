@@ -30,7 +30,7 @@ The reviewer sees only the `task` text. Write it in English, with these parts:
 ```
 Review this change. Follow <absolute path of $HOME>/.agents/skills/evidence-oriented-code-review/SKILL.md; read it first.
 
-Target: <repository path>, <base>...<head> (SHAs), or the working tree on top of <sha>. PR: <URL, if any>.
+Target: <repository> in your checkout (worktree) or at <path> (shared), <base>...<head> (SHAs), or the working tree on top of <sha>. PR: <URL, if any>.
 Intent: <what the change is meant to do, from the user's request or the PR description; 1-5 sentences>.
 Policies: <AGENTS.md / CLAUDE.md paths that apply>.
 <Optional> Failure model / non-goals: <one line, e.g. "normal lifecycle only; crash atomicity against SIGKILL between arbitrary syscalls is a non-goal">.
@@ -38,10 +38,10 @@ Constraints:
 - Do not modify files, commit, push, comment, or take any external action.
 - Do not start builds or test suites (Bazel, cargo, npm test, ...); they compete with the requester for memory and disk. Read-only commands (git, rg, reading files, reading CI logs) are fine. Name any run that would settle a candidate under Unresolved.
 - Work alone; do not start subagents.
-<Re-review only: the previously reviewed head (<prev_head>), prior findings by ID, what changed since (commit SHAs), the objections with their evidence, and accepted trade-offs.>
+<Re-review only: the previously reviewed head (<prev_head>), prior findings by ID, what changed since (commit SHAs), the objections with their evidence, accepted trade-offs, and the prior review's Dismissed lines.>
 ```
 
-Paste full SHAs from `git rev-parse`; do not type or shorten them. Give the facts, not your suspicions: do not say where you think bugs are or that the change is fine, so the reviewer is not anchored on your reading. Expand `$HOME` yourself; the reviewer may not.
+Paste full SHAs from `git rev-parse`; do not type or shorten them. Give the facts, not your suspicions: do not say where you think bugs are or that the change is fine, so the reviewer is not anchored on your reading. Expand `$HOME` yourself; the reviewer may not. With a worktree, do not give paths in your own checkout: the reviewer would read your working tree instead of the commit.
 
 Call `delegate_task` with `role: "review"`, the target and isolation above, a short `title` (`Review: <topic>`), and the default async mode. Follow the tool's `next`; do not poll.
 
