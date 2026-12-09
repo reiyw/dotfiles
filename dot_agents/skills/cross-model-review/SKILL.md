@@ -14,9 +14,9 @@ Unless the user names one:
 | The change was written by | Reviewer (`target`) |
 | --- | --- |
 | a GPT model, wholly or in substantial part | `{providerInstanceId: "antigravity", model: "gemini-4-neon", options: {thought_level: "high"}}` |
-| anything else, or unknown | `{providerInstanceId: "codex", model: "gpt-6.2-sol", options: {reasoningEffort: "high"}}` |
+| any other model | `{providerInstanceId: "codex", model: "gpt-6.2-sol", options: {reasoningEffort: "high"}}` |
 
-Tell who wrote it from your own model if you wrote it; otherwise from commit trailers (`Co-Authored-By`), the PR body's generator line, or the T3 thread that made it (`t3_thread_read`). If the chosen provider or model is not available in `orchestrator_capabilities`, say so and ask; do not switch on your own.
+Tell who wrote it from your own model if you wrote it; otherwise from commit trailers (`Co-Authored-By`), the PR body's generator line, or the T3 thread that made it (`t3_thread_read`). If none of these tells you, ask the user who wrote it rather than guess: a wrong guess can pick the author's own model. If the chosen provider or model is not available in `orchestrator_capabilities`, say so and ask; do not switch on your own.
 
 ## 2. Pick the checkout
 
@@ -40,7 +40,7 @@ Constraints:
 <Re-review only: prior findings by ID, what changed since (commit SHAs), and the objections with their evidence.>
 ```
 
-Give the facts, not your suspicions: do not say where you think bugs are or that the change is fine, so the reviewer is not anchored on your reading. Expand `$HOME` yourself; the reviewer may not.
+Paste full SHAs from `git rev-parse`; do not type or shorten them. Give the facts, not your suspicions: do not say where you think bugs are or that the change is fine, so the reviewer is not anchored on your reading. Expand `$HOME` yourself; the reviewer may not.
 
 Call `delegate_task` with `role: "review"`, the target and isolation above, a short `title` (`Review: <topic>`), and the default async mode. Follow the tool's `next`; do not poll.
 

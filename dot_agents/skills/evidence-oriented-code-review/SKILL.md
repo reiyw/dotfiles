@@ -90,7 +90,7 @@ Report only confirmed, actionable findings as findings. Prioritize by realistic 
 
 Severity and blocking status are separate. Do not impose a fixed finding quota. Consolidate duplicates and avoid repeating CI diagnostics unless they provide essential context.
 
-Reply with these sections, in this order. The requester reads and verifies each item, so make every one self-contained.
+Reply with these sections, in this order. The requester reads and verifies each item, so make every one self-contained. Give paths relative to the repository root: your checkout may be a temporary worktree the requester does not use.
 
 1. **Outcome**: changes requested / no blocking findings / incomplete review, with the reviewed revisions (base and head SHAs, or "working tree on top of <sha>").
 2. **Findings** (new regressions), each as `F<n>` with:
