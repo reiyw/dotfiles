@@ -197,6 +197,9 @@ machines that use the agent vault. They come from a tagged archive of
 [obsidianmd/obsidian-skills](https://github.com/obsidianmd/obsidian-skills),
 and Renovate updates the tag.
 
+[yomiyasu](https://github.com/nanaism/yomiyasu), for revising Japanese text,
+comes from a tagged archive of that repository, and Renovate updates the tag.
+
 Skills meant to be customized are copied into this repository under
 `dot_agents/skills` instead of being fetched as externals, and are edited in
 place. Each one also needs a link in `dot_claude/skills`. `grilling` comes from
