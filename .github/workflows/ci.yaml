@@ -50,3 +50,30 @@ jobs:
           AQUA_GITHUB_TOKEN: ${{ secrets.AQUA_GITHUB_TOKEN }}
       - name: chezmoi doctor
         run: '"$HOME/.local/bin/chezmoi" doctor'
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install chezmoi
+        run: iex "&{$(irm 'https://get.chezmoi.io/ps1')} -b '$HOME/bin'"
+      - run: '& "$HOME/bin/chezmoi" init --apply --source "$env:GITHUB_WORKSPACE"'
+      - name: Check that only the agent files are installed
+        run: |
+          $expected = @(
+            '.agents/AGENTS.md'
+            '.agents/skills/grilling/SKILL.md'
+            '.agents/skills/yomiyasu/SKILL.md'
+            '.claude/CLAUDE.md'
+            '.claude/skills/grilling/SKILL.md'
+            '.claude/skills/yomiyasu/SKILL.md'
+            '.codex/AGENTS.md'
+            '.config/opencode/AGENTS.md'
+          )
+          foreach ($p in $expected) {
+            if (-not (Test-Path -PathType Leaf (Join-Path $HOME $p))) { throw "missing: $p" }
+          }
+          foreach ($p in '.zshrc', '.zshenv', '.local/share/zsh', '.config/nvim') {
+            if (Test-Path (Join-Path $HOME $p)) { throw "unexpected: $p" }
+          }
+      - name: chezmoi doctor
+        run: '& "$HOME/bin/chezmoi" doctor'

@@ -48,6 +48,23 @@ systemd user services (such as the T3 Code server) that do not read shell
 startup files see the same `PATH`. After that file changes, `chezmoi apply`
 reloads the systemd user manager; restart running services to pick it up.
 
+## Windows
+
+On Windows, chezmoi installs only the global agent instructions and skills
+under `~/.agents`, and the links to them for Claude Code, Codex and OpenCode.
+`.chezmoiignore` leaves out everything else, including the scripts, because
+it is written for Linux and macOS. The homelab vault is not used there.
+
+The links are symbolic links, which Windows lets a normal user create only
+with Developer Mode turned on (Settings > System > For developers). Without
+it, `chezmoi apply` fails with "A required privilege is not held by the
+client".
+
+```powershell
+winget install twpayne.chezmoi
+chezmoi init --apply reiyw
+```
+
 ## Machine profiles
 
 `chezmoi init` asks what the machine is used for and stores the answer as

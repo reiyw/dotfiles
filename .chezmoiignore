@@ -19,3 +19,23 @@ install.sh
 .config/karabiner/karabiner.json
 .hammerspoon/
 {{- end }}
+
+{{- if eq .chezmoi.os "windows" }}
+{{- /*
+Windows only gets the agent instructions and skills: everything else,
+scripts and externals included, is written for Linux and macOS. Patterns
+starting with "!" win over the others, and each parent directory needs one.
+*/}}
+**
+!.agents
+!.agents/**
+!.claude
+!.claude/CLAUDE.md
+!.claude/skills
+!.claude/skills/*
+!.codex
+!.codex/AGENTS.md
+!.config
+!.config/opencode
+!.config/opencode/AGENTS.md
+{{- end }}
