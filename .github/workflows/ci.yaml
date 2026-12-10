@@ -68,6 +68,8 @@ jobs:
             '.claude/skills/yomiyasu/SKILL.md'
             '.codex/AGENTS.md'
             '.config/opencode/AGENTS.md'
+            '.gemini/config/skills/grilling/SKILL.md'
+            '.gemini/config/skills/yomiyasu/SKILL.md'
           )
           foreach ($p in $expected) {
             if (-not (Test-Path -PathType Leaf (Join-Path $HOME $p))) { throw "missing: $p" }

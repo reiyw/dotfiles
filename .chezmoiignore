@@ -38,4 +38,8 @@ starting with "!" win over the others, and each parent directory needs one.
 !.config
 !.config/opencode
 !.config/opencode/AGENTS.md
+!.gemini
+!.gemini/config
+!.gemini/config/skills
+!.gemini/config/skills/*
 {{- end }}
