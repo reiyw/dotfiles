@@ -51,9 +51,9 @@ reloads the systemd user manager; restart running services to pick it up.
 ## Windows
 
 On Windows, chezmoi installs only the global agent instructions and skills
-under `~/.agents`, and the links to them for Claude Code, Codex and OpenCode.
-`.chezmoiignore` leaves out everything else, including the scripts, because
-it is written for Linux and macOS. The homelab vault is not used there.
+under `~/.agents`, and the links to them for Claude Code, Codex, Gemini and
+OpenCode. `.chezmoiignore` leaves out everything else, including the scripts,
+because it is written for Linux and macOS. The homelab vault is not used there.
 
 The links are symbolic links, which Windows lets a normal user create only
 with Developer Mode turned on (Settings > System > For developers). Without
@@ -207,8 +207,9 @@ Agent skills live under `~/.agents/skills`. Third-party skills used as they are
 come in as chezmoi externals, installed and refreshed automatically by
 `chezmoi apply`. Skills written here, and third-party skills copied here to be
 customized, live in this repository under `dot_agents/skills`. Chezmoi also
-creates links under `~/.claude/skills` so Claude Code can discover the same
-skills. Codex and OpenCode read `~/.agents/skills` directly.
+creates links under `~/.claude/skills` and `~/.gemini/config/skills` so Claude
+Code and Gemini can discover the same skills. Codex and OpenCode read
+`~/.agents/skills` directly.
 
 `obsidian-markdown` and, on Linux, `obsidian-headless` from the
 [Obsidian Connectors](https://obsidian.md/help/connectors) are installed on
@@ -220,10 +221,11 @@ and Renovate updates the tag.
 comes from a tagged archive of that repository, and Renovate updates the tag.
 
 Skills in `dot_agents/skills` are edited in place, and each one also needs a
-link in `dot_claude/skills`. `cross-model-review` has another model review a
-change through T3 Code's `delegate_task`, and the reviewer follows
-`evidence-oriented-code-review`; the first stops when the tool is missing, so
-both are installed everywhere. `grilling` is copied from
+link in `dot_claude/skills` and `dot_gemini/config/skills`.
+`cross-model-review` has another model review a change through T3 Code's
+`delegate_task`, and the reviewer follows `evidence-oriented-code-review`; the
+first stops when the tool is missing, so both are installed everywhere.
+`grilling` is copied from
 [mattpocock/skills](https://github.com/mattpocock/skills/tree/72188b29f453b07d5759c56e303e1542cb1cea92/skills/productivity/grilling)
 at commit `72188b2`, with its MIT license kept beside it.
 
