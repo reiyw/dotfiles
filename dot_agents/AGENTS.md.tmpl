@@ -8,7 +8,9 @@
 {{- if not (has (get . "profile") (list "personal" "lab")) }}
 - Open pull requests as drafts, and leave them as drafts even after their checks pass: the user approves them and marks them ready for review. Run `gh pr ready` only when the user asks you to.
 {{- end }}
-- A pull request you open or push to is not done until its checks pass on your last push. Wait for them with what your harness offers (T3's `watch_pull_request`), otherwise `gh pr checks <number> --watch`. When one fails, read its log (`gh run view <run-id> --log-failed`), fix the cause on the same branch, and push again. Do not skip or weaken a check to make it pass; if the fix is outside the pull request's scope, or the failure is the runner's and not the change's, say so instead of pushing a workaround. Hand back with the checks' final state.
+- A pull request you open or push to is not done until it has no conflicts with its base and its checks pass on your last push.
+- Check for conflicts after each push and again once the checks finish, with `gh pr view <number> --json mergeable,mergeStateStatus` (`UNKNOWN` means GitHub is still computing it; query again): the base moves while you wait, and GitHub runs no `pull_request` checks while the pull request conflicts, so passing or pending checks do not show there is none. When there is one, resolve it and push without asking: merge `main` into the branch (for a stacked one, `gh stack rebase`), keep the intent of both sides, and rerun the tests the conflicting files touch. Ask the user only when the two sides contradict and choosing between them changes behavior.
+- Wait for checks with what your harness offers (T3's `watch_pull_request`), otherwise `gh pr checks <number> --watch`. When one fails, read its log (`gh run view <run-id> --log-failed`), fix the cause on the same branch, and push again. Do not skip or weaken a check to make it pass; if the fix is outside the pull request's scope, or the failure is the runner's and not the change's, say so instead of pushing a workaround. Hand back with the checks' final state.
 
 ## Documentation
 
