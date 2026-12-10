@@ -230,8 +230,9 @@ first stops when the tool is missing, so both are installed everywhere.
 at commit `72188b2`, with its MIT license kept beside it.
 
 Global agent instructions live in `~/.agents/AGENTS.md`. Chezmoi links
-`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`
-to it for Claude Code, Codex and OpenCode.
+`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md` and
+`~/.config/opencode/AGENTS.md` to it for Claude Code, Codex, Gemini and
+OpenCode.
 
 ## Homelab vault
 
