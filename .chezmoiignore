@@ -40,6 +40,7 @@ starting with "!" win over the others, and each parent directory needs one.
 !.config/opencode/AGENTS.md
 !.gemini
 !.gemini/config
+!.gemini/config/AGENTS.md
 !.gemini/config/skills
 !.gemini/config/skills/*
 {{- end }}

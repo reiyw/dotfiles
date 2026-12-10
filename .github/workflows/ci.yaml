@@ -68,6 +68,7 @@ jobs:
             '.claude/skills/yomiyasu/SKILL.md'
             '.codex/AGENTS.md'
             '.config/opencode/AGENTS.md'
+            '.gemini/config/AGENTS.md'
             '.gemini/config/skills/grilling/SKILL.md'
             '.gemini/config/skills/yomiyasu/SKILL.md'
           )
