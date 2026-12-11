@@ -29,3 +29,11 @@
 - Deletions also sync to every machine. Ask the user before deleting, bulk-rewriting, or moving notes.
 - A note whose name contains `(Conflicted copy ...)` comes from a sync conflict. Report any you find to the user.
 {{- end }}
+{{- /* ABCI machines where LLM-jp's qsub wrapper is installed. */ -}}
+{{- if stat (joinPath .chezmoi.homeDir ".local/bin/qsub") }}
+
+## ABCI
+
+- Name each job `{experiment number, 4 digits}_{any string}`. Take the experiment number from the repository's AGENTS.md; if it has none, ask the user and record it there.
+- Submit jobs with `qsub`, which is the wrapper `~/.local/bin/qsub` that checks LLM-jp's rules. Never call `/opt/pbs/bin/qsub` directly.
+{{- end }}
