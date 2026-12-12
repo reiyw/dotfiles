@@ -27,7 +27,7 @@ stripComponents = 1
 # Renovate bumps the tag in the URL.
 [".agents/skills/yomiyasu"]
 type = "archive"
-url = "https://github.com/nanaism/yomiyasu/archive/refs/tags/v3.5.0.tar.gz"
+url = "https://github.com/nanaism/yomiyasu/archive/refs/tags/v3.5.1.tar.gz"
 exact = true
 stripComponents = 3
 include = ["*/skills/yomiyasu/**"]
