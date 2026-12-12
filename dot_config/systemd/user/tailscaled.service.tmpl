@@ -18,8 +18,9 @@ Documentation=https://tailscale.com/kb/1112/userspace-networking
 # this host's directory here, after this host's old tailscaled has stopped,
 # so the machine keeps its tailnet identity. A move, not a copy: only the
 # first host to start takes it, and the others join as nodes of their own.
-# "-": a host that loses the race to move it starts as a new node.
-ExecStartPre=-/bin/sh -c 'cd %h/.local/share/tailscale 2>/dev/null || exit 0; if [ -f tailscaled.state ] && [ ! -e %H/tailscaled.state ]; then mkdir -p %H && mv tailscaled.state %H/; fi'
+# "-": a host that loses the race to move it starts as a new node. The paths
+# go in as arguments so the shell does not split a home directory with spaces.
+ExecStartPre=-/bin/sh -c 'cd "$$1" 2>/dev/null || exit 0; if [ -f tailscaled.state ] && [ ! -e "$$2/tailscaled.state" ]; then mkdir -p "$$2" && mv tailscaled.state "$$2/"; fi' sh %h/.local/share/tailscale %H
 # aqua's link; AQUA_GLOBAL_CONFIG comes from ~/.config/environment.d.
 ExecStart=%h/.local/share/aquaproj-aqua/bin/tailscaled \
     --tun=userspace-networking \
