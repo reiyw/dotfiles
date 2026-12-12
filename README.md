@@ -191,10 +191,9 @@ In userspace mode:
 - Connections from the tailnet to this machine reach the same port on
   localhost, so SSH and development servers work as usual.
 - The machine has no Tailscale network interface. Connect out to the tailnet
-  through the SOCKS5/HTTP proxy on `localhost:1055` (e.g.
-  `curl --proxy socks5h://localhost:1055 http://host:8080`) or, for SSH, with
-  `ProxyCommand tailscale --socket=… nc %h %p`. MagicDNS names resolve only
-  through these.
+  with `tailscale nc`, e.g. `ProxyCommand tailscale --socket=… nc %h %p` for
+  SSH. MagicDNS names resolve only through it. There is no SOCKS5/HTTP proxy,
+  because other users of a shared machine could use it to reach the tailnet.
 - `tailscaled` keeps running after logout only when lingering is enabled.
   `chezmoi apply` tries to enable it and reports when it cannot.
 - After Renovate updates the version, run
