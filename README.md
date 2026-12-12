@@ -195,6 +195,9 @@ In userspace mode:
   `curl --proxy socks5h://localhost:1055 http://host:8080`) or, for SSH, with
   `ProxyCommand tailscale --socket=… nc %h %p`. MagicDNS names resolve only
   through these.
+- Each host keeps its state in `~/.local/share/tailscale/<hostname>`, so hosts
+  that share the home directory (such as ABCI's login nodes) are separate
+  tailnet nodes, and each one needs its own `tailscale up`.
 - `tailscaled` keeps running after logout only when lingering is enabled.
   `chezmoi apply` tries to enable it and reports when it cannot.
 - After Renovate updates the version, run
