@@ -11,10 +11,13 @@ Documentation=https://tailscale.com/kb/1112/userspace-networking
 
 [Service]
 # aqua's link; AQUA_GLOBAL_CONFIG comes from ~/.config/environment.d.
+# One state directory per host (%H): where several hosts share the home
+# directory, like ABCI's login nodes, a shared one would make them all the
+# same tailnet node and knock each other off.
 ExecStart=%h/.local/share/aquaproj-aqua/bin/tailscaled \
     --tun=userspace-networking \
     --socket=%t/tailscale/tailscaled.sock \
-    --statedir=%h/.local/share/tailscale \
+    --statedir=%h/.local/share/tailscale/%H \
     --socks5-server=localhost:1055 \
     --outbound-http-proxy-listen=localhost:1055
 RuntimeDirectory=tailscale
