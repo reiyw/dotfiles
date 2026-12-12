@@ -10,10 +10,17 @@ Description=Tailscale node agent (userspace networking)
 Documentation=https://tailscale.com/kb/1112/userspace-networking
 
 [Service]
-# aqua's link; AQUA_GLOBAL_CONFIG comes from ~/.config/environment.d.
 # One state directory per host (%H): where several hosts share the home
 # directory, like ABCI's login nodes, a shared one would make them all the
 # same tailnet node and knock each other off.
+#
+# The state used to sit directly in ~/.local/share/tailscale. Move it into
+# this host's directory here, after this host's old tailscaled has stopped,
+# so the machine keeps its tailnet identity. A move, not a copy: only the
+# first host to start takes it, and the others join as nodes of their own.
+# "-": a host that loses the race to move it starts as a new node.
+ExecStartPre=-/bin/sh -c 'cd %h/.local/share/tailscale 2>/dev/null || exit 0; if [ -f tailscaled.state ] && [ ! -e %H/tailscaled.state ]; then mkdir -p %H && mv tailscaled.state %H/; fi'
+# aqua's link; AQUA_GLOBAL_CONFIG comes from ~/.config/environment.d.
 ExecStart=%h/.local/share/aquaproj-aqua/bin/tailscaled \
     --tun=userspace-networking \
     --socket=%t/tailscale/tailscaled.sock \

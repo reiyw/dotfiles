@@ -90,16 +90,6 @@ tailscale=(
 # Download the package now rather than on the service's first start.
 "${tailscale[0]}" version >/dev/null
 
-# The unit used to keep its state in ~/.local/share/tailscale itself. Copy
-# it to this host's directory so that tailscaled keeps this machine's tailnet
-# identity when it next starts. Only this host gets the copy: other
-# hosts sharing the home directory join as nodes of their own.
-state_dir=${XDG_DATA_HOME:-$HOME/.local/share}/tailscale
-if [[ -f $state_dir/tailscaled.state && ! -e $state_dir/$(hostname)/tailscaled.state ]]; then
-    mkdir -p "$state_dir/$(hostname)"
-    cp -p "$state_dir/tailscaled.state" "$state_dir/$(hostname)/"
-fi
-
 # Lingering keeps the user manager, and so tailscaled, running while logged
 # out. polkit usually lets users enable it for themselves.
 user=$(id -un)
