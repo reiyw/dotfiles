@@ -35,5 +35,10 @@
 ## ABCI
 
 - Name each job `{experiment number, 4 digits}_{any string}`. Take the experiment number from the repository's AGENTS.md; if it has none, ask the user and record it there.
-- Submit jobs with `qsub`, which is the wrapper `~/.local/bin/qsub` that checks LLM-jp's rules. Never call `/opt/pbs/bin/qsub` directly.
+- Submit jobs with `qsub` (via `exp-gate submit pbs`), which chains to the wrapper `~/.local/bin/qsub` that checks LLM-jp's rules. Never call `/opt/pbs/bin/qsub` directly.
 {{- end }}
+
+## Experiments
+
+- Before launching any experiment expected to run > 30 minutes, any array/sweep job, or any remote Colab VM execution, follow the `experiment-review` skill to get a cross-model review of the hypothesis, design, pilot results, and pinned manifest.
+- Launch experiments through `exp-gate` (`exp-gate submit pbs|slurm`, `exp-gate run`), and use `--smoke` (<= 30m single-job/local process group) for short pilots on bare servers, PBS, and Slurm. Never bypass the `exp-gate` wrappers (`qsub`, `sbatch`, `colab`) by calling underlying binaries directly.

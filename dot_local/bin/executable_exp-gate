@@ -1,0 +1,2151 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#   "pydantic>=2.10,<3",
+#   "pyyaml>=6.0,<7",
+# ]
+# ///
+"""Pre-experiment cross-model review gate (exp-gate).
+
+Enforces review of an immutable execution manifest + plan block before launching
+long-running (>30 min) or remote-billed experiments across bare servers, PBS
+(e.g. ABCI), Slurm, and Google Colab CLI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import secrets
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+SCHEMA_VERSION = 1
+MAX_SMOKE_MINUTES = 30
+Backend = Literal["local", "pbs", "slurm", "colab", "remote"]
+BACKENDS: tuple[Backend, ...] = ("local", "pbs", "slurm", "colab", "remote")
+WrapperTool = Literal["qsub", "sbatch", "colab"]
+WRAPPER_TOOLS: tuple[WrapperTool, ...] = ("qsub", "sbatch", "colab")
+ReviewOutcome = Literal["no_blocking_findings", "changes_requested", "incomplete"]
+
+SESSION_ENV = "EXP_GATE_SESSION"
+STATE_DIR_ENV = "EXP_GATE_STATE_DIR"
+WRAPPER_BIN_ENV = "EXP_GATE_WRAPPER_BIN"
+
+BEGIN_MARKER_RE = re.compile(
+    r"^\s*<!--\s*exp-gate:begin(?:\s+([A-Za-z0-9._-]+))?\s*-->\s*$"
+)
+END_MARKER_RE = re.compile(
+    r"^\s*<!--\s*exp-gate:end(?:\s+([A-Za-z0-9._-]+))?\s*-->\s*$"
+)
+HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+KEY_VALUE_RE = re.compile(r"^\s*([A-Za-z0-9_ -]+?)\s*:\s*(.*)$")
+PLACEHOLDER_RE = re.compile(
+    r"^(?:tbd|todo|n/?a|none|\.\.\.|<[^>]+>|\[[^\]]+\]|-+|\*+)$", re.IGNORECASE
+)
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SESSION_TOKEN_RE = re.compile(r"^[0-9a-f]{48}$")
+
+REQUIRED_PLAN_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("hypothesis", ("hypothesis", "仮説")),
+    (
+        "falsification",
+        (
+            "falsification",
+            "disconfirm",
+            "rejection",
+            "success/failure",
+            "success and failure",
+            "pass/fail",
+            "反証",
+            "棄却",
+            "判定基準",
+            "成功/失敗",
+        ),
+    ),
+    ("design", ("design", "controls", "methodology", "実験設計", "設計", "対照")),
+    (
+        "preflight",
+        (
+            "preflight",
+            "pilot",
+            "smoke",
+            "dry run",
+            "dry-run",
+            "事前確認",
+            "パイロット",
+            "スモーク",
+        ),
+    ),
+)
+
+MODEL_FAMILY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("human", ("human",)),
+    ("gpt", ("gpt", "codex", "chatgpt", "o1", "o3", "o4")),
+    ("claude", ("claude", "opus", "sonnet", "haiku", "fable")),
+    ("gemini", ("gemini", "antigravity")),
+    ("grok", ("grok",)),
+    ("deepseek", ("deepseek",)),
+    ("qwen", ("qwen",)),
+    ("llama", ("llama",)),
+    ("mistral", ("mistral", "mixtral", "codestral")),
+    ("inkling", ("inkling",)),
+)
+
+# Colab CLI global flags that consume the next argv token when not using --flag=value.
+COLAB_VALUE_GLOBAL_FLAGS = frozenset(
+    {
+        "--auth",
+        "--client-oauth-config",
+        "--config",
+        "-c",
+        "--project",
+        "--account",
+        "--profile",
+        "--format",
+        "--output",
+        "--log-level",
+    }
+)
+
+COLAB_READONLY_SUBCOMMANDS = frozenset(
+    {
+        "version",
+        "whoami",
+        "sessions",
+        "usage",
+        "list",
+        "ls",
+        "status",
+        "stop",
+        "delete",
+        "rm",
+        "download",
+        "upload",
+        "auth",
+        "login",
+        "logout",
+        "config",
+        "help",
+        "check",
+        "log",
+        "readme",
+        "skill",
+        "url",
+        "update",
+    }
+)
+
+
+class GateError(Exception):
+    """Raised when validation or gating fails with user-actionable details."""
+
+
+# ---------------------------------------------------------------------------
+# Typed Pydantic schemas for manifests, approvals, and sessions
+# ---------------------------------------------------------------------------
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlanMeta(StrictModel):
+    id: str | None = None
+    ref: str | None = None
+    sha256: str
+
+    @field_validator("sha256")
+    @classmethod
+    def _check_sha256(cls, v: str) -> str:
+        if not SHA256_RE.match(v):
+            raise ValueError("must be a 64-char lowercase hex sha256")
+        return v
+
+
+class FileInput(StrictModel):
+    kind: Literal["file"] = "file"
+    scope: Literal["repo", "external"]
+    path: str = Field(min_length=1)
+    sha256: str
+
+    @field_validator("sha256")
+    @classmethod
+    def _check_sha256(cls, v: str) -> str:
+        if not SHA256_RE.match(v):
+            raise ValueError("must be a 64-char lowercase hex sha256")
+        return v
+
+
+class RefInput(StrictModel):
+    kind: Literal["ref"] = "ref"
+    name: str = Field(min_length=1)
+    digest: str = Field(min_length=1)
+
+
+ManifestInput = Annotated[FileInput | RefInput, Field(discriminator="kind")]
+
+
+class ResourceSpec(StrictModel):
+    estimated_minutes: int = Field(ge=1)
+    parallelism: int = Field(default=1, ge=1)
+
+
+class ExecutionSpec(StrictModel):
+    workdir: str = "."
+    script: str | None = None
+    script_sha256: str | None = None
+    command: list[str] = Field(default_factory=list)
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    inputs: list[ManifestInput] = Field(default_factory=list)
+    scheduler_args: list[str] = Field(default_factory=list)
+    resources: ResourceSpec
+    target_host: str = ""
+
+    @field_validator("workdir")
+    @classmethod
+    def _check_workdir(cls, v: str) -> str:
+        if not v or Path(v).is_absolute() or ".." in Path(v).parts:
+            raise ValueError("workdir must be a relative path inside the repository/base dir without '..'")
+        return v
+
+    @model_validator(mode="after")
+    def _check_script_or_command(self) -> ExecutionSpec:
+        if not self.script and not self.command:
+            raise ValueError("must specify either script or command")
+        if self.script:
+            if not self.script_sha256 or not SHA256_RE.match(self.script_sha256):
+                raise ValueError("script requires a valid 64-char hex script_sha256")
+        elif self.script_sha256 is not None:
+            raise ValueError("script_sha256 must be null when script is null")
+        return self
+
+
+class ExecutionManifest(StrictModel):
+    schema_version: Literal[1] = SCHEMA_VERSION
+    id: str = Field(min_length=1)
+    backend: Backend
+    rev: str | None = None
+    plan: PlanMeta
+    execution: ExecutionSpec
+
+    @field_validator("rev")
+    @classmethod
+    def _check_rev(cls, v: str | None) -> str | None:
+        if v is not None and not GIT_SHA_RE.match(v):
+            raise ValueError("rev must be a 40-char lowercase git commit SHA or null")
+        return v
+
+    @model_validator(mode="after")
+    def _check_backend_requirements(self) -> ExecutionManifest:
+        if self.backend in ("pbs", "slurm") and not self.execution.script:
+            raise ValueError(f"backend {self.backend!r} requires execution.script")
+        return self
+
+    def digest(self) -> str:
+        payload = json.dumps(
+            self.model_dump(mode="json"),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return sha256_bytes(payload)
+
+
+class ApprovalRecord(StrictModel):
+    schema_version: Literal[1] = SCHEMA_VERSION
+    manifest_sha256: str
+    manifest_id: str = Field(min_length=1)
+    rev: str | None = None
+    plan_sha256: str
+    author_model: str = Field(min_length=1)
+    author_family: str = Field(min_length=1)
+    reviewer_model: str = Field(min_length=1)
+    reviewer_family: str = Field(min_length=1)
+    review_thread: str = Field(min_length=1)
+    outcome: ReviewOutcome
+    pilot_verified: bool
+    pilot_summary: str = Field(min_length=1)
+    approved_at: str = Field(min_length=1)
+
+    @field_validator("manifest_sha256", "plan_sha256")
+    @classmethod
+    def _check_hashes(cls, v: str) -> str:
+        if not SHA256_RE.match(v):
+            raise ValueError("must be a 64-char lowercase hex sha256")
+        return v
+
+    @field_validator("rev")
+    @classmethod
+    def _check_rev(cls, v: str | None) -> str | None:
+        if v is not None and not GIT_SHA_RE.match(v):
+            raise ValueError("rev must be a 40-char lowercase git commit SHA or null")
+        return v
+
+
+class SessionRecord(StrictModel):
+    token: str
+    pid: int = Field(gt=0)
+    mode: Literal["smoke", "approved"]
+    backend: Backend
+    manifest_sha256: str | None = None
+    created_at: str
+
+
+class WrappersConfig(StrictModel):
+    armed: list[WrapperTool] = Field(default_factory=list)
+    disabled: list[WrapperTool] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Paths, hashing, and model family helpers
+# ---------------------------------------------------------------------------
+
+
+def state_dir() -> Path:
+    env = os.environ.get(STATE_DIR_ENV)
+    if env:
+        return Path(env).expanduser()
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    return base / "exp-gate"
+
+
+def wrapper_bin_dir() -> Path:
+    env = os.environ.get(WRAPPER_BIN_ENV)
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".local" / "lib" / "exp-gate" / "bin"
+
+
+def sessions_dir() -> Path:
+    return state_dir() / "sessions"
+
+
+def wrappers_config_path() -> Path:
+    return state_dir() / "wrappers.json"
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        for chunk in iter(lambda: fp.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}")
+    try:
+        with tmp.open("w", encoding="utf-8") as fp:
+            fp.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def infer_model_family(model_name: str, explicit_family: str | None = None) -> str:
+    if explicit_family:
+        fam = explicit_family.strip().lower()
+        if not fam:
+            raise GateError("explicit model family must not be empty")
+        return fam
+    norm = model_name.strip().lower()
+    if not norm:
+        raise GateError("model name must not be empty")
+    tokens = [t for t in re.split(r"[^a-z0-9]+", norm) if t]
+    for family, keywords in MODEL_FAMILY_RULES:
+        for kw in keywords:
+            if kw in tokens or any(t.startswith(kw) for t in tokens):
+                return family
+    raise GateError(
+        f"cannot infer model family for {model_name!r}; pass --author-family / --reviewer-family explicitly"
+    )
+
+
+def check_distinct_families(
+    author_model: str,
+    reviewer_model: str,
+    *,
+    author_family: str | None = None,
+    reviewer_family: str | None = None,
+) -> tuple[str, str]:
+    af = infer_model_family(author_model, author_family)
+    rf = infer_model_family(reviewer_model, reviewer_family)
+    if rf == "human":
+        raise GateError("reviewer must be an AI model from another family, not 'human'")
+    if af != "human" and af == rf:
+        raise GateError(
+            f"cross-model review requires different model families "
+            f"(author={author_model!r} [{af}] vs reviewer={reviewer_model!r} [{rf}])"
+        )
+    return af, rf
+
+
+# ---------------------------------------------------------------------------
+# Plan block extraction and validation (YAML frontmatter + Markdown sections)
+# ---------------------------------------------------------------------------
+
+
+def normalize_plan_text(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def extract_plan_block(
+    plan_path: Path, plan_id: str | None = None
+) -> tuple[str | None, str, str]:
+    """Return (resolved_plan_id, normalized_block_text, sha256)."""
+    if not plan_path.is_file():
+        raise GateError(f"plan file not found: {plan_path}")
+    raw = plan_path.read_text(encoding="utf-8")
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+    blocks: list[tuple[str | None, str]] = []
+    in_block = False
+    cur_id: str | None = None
+    cur_lines: list[str] = []
+
+    for lineno, line in enumerate(lines, start=1):
+        m_begin = BEGIN_MARKER_RE.match(line)
+        m_end = END_MARKER_RE.match(line)
+        if m_begin:
+            if in_block:
+                raise GateError(
+                    f"{plan_path}:{lineno}: nested exp-gate:begin marker is not allowed"
+                )
+            in_block = True
+            cur_id = m_begin.group(1)
+            cur_lines = []
+        elif m_end:
+            if not in_block:
+                raise GateError(
+                    f"{plan_path}:{lineno}: unexpected exp-gate:end without matching begin"
+                )
+            end_id = m_end.group(1)
+            if end_id is not None and cur_id is not None and end_id != cur_id:
+                raise GateError(
+                    f"{plan_path}:{lineno}: exp-gate:end {end_id!r} does not match begin {cur_id!r}"
+                )
+            blocks.append((cur_id, "\n".join(cur_lines)))
+            in_block = False
+            cur_id = None
+            cur_lines = []
+        elif in_block:
+            cur_lines.append(line)
+
+    if in_block:
+        raise GateError(f"{plan_path}: unclosed exp-gate:begin marker")
+
+    if blocks:
+        if plan_id is not None:
+            matched = [(bid, text) for bid, text in blocks if bid == plan_id]
+            if not matched:
+                found = [b[0] or "(unnamed)" for b in blocks]
+                raise GateError(
+                    f"{plan_path}: no exp-gate block with id {plan_id!r} (found: {', '.join(found)})"
+                )
+            if len(matched) > 1:
+                raise GateError(
+                    f"{plan_path}: duplicate exp-gate blocks with id {plan_id!r}"
+                )
+            resolved_id, body = matched[0]
+        else:
+            if len(blocks) > 1:
+                found = [b[0] or "(unnamed)" for b in blocks]
+                raise GateError(
+                    f"{plan_path}: multiple exp-gate blocks found ({', '.join(found)}); pass --plan-id"
+                )
+            resolved_id, body = blocks[0]
+    else:
+        if plan_id is not None:
+            raise GateError(
+                f"{plan_path}: --plan-id {plan_id!r} requested, but file has no "
+                f"'<!-- exp-gate:begin {plan_id} -->' block"
+            )
+        resolved_id = None
+        body = raw
+
+    normalized = normalize_plan_text(body)
+    if not normalized.strip():
+        raise GateError(f"{plan_path}: plan content is empty")
+    return resolved_id, normalized, sha256_bytes(normalized.encode("utf-8"))
+
+
+def _is_substantive_line(line: str) -> bool:
+    s = line.strip()
+    if not s:
+        return False
+    if s.startswith("<!--") and s.endswith("-->"):
+        return False
+    s = re.sub(r"^(?:[-*+]|\d+\.)\s*", "", s).strip()
+    if not s:
+        return False
+    return not PLACEHOLDER_RE.match(s)
+
+
+def _extract_substantive_yaml_values(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if _is_substantive_line(line)]
+    if isinstance(value, (int, float, bool)):
+        return [str(value)]
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_extract_substantive_yaml_values(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for v in value.values():
+            out.extend(_extract_substantive_yaml_values(v))
+        return out
+    return []
+
+
+def _match_section_key(label: str) -> str | None:
+    low = label.strip().lower()
+    for canonical, keywords in REQUIRED_PLAN_SECTIONS:
+        for kw in keywords:
+            if kw in low:
+                return canonical
+    return None
+
+
+def _split_yaml_frontmatter(lines: list[str]) -> tuple[dict[str, Any], list[str]]:
+    if not lines or lines[0].strip() != "---":
+        return {}, lines
+    end_idx: int | None = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return {}, lines
+    fm_text = "\n".join(lines[1:end_idx])
+    try:
+        parsed = yaml.safe_load(fm_text)
+    except yaml.YAMLError as e:
+        raise GateError(f"invalid YAML frontmatter in plan: {e}") from e
+    if parsed is None:
+        return {}, lines[end_idx + 1 :]
+    if not isinstance(parsed, dict):
+        raise GateError("plan YAML frontmatter must be a mapping")
+    return parsed, lines[end_idx + 1 :]
+
+
+def validate_plan_text(plan_text: str) -> list[str]:
+    """Return list of missing/empty required section names."""
+    sections: dict[str, list[str]] = {k: [] for k, _ in REQUIRED_PLAN_SECTIONS}
+    lines = plan_text.split("\n")
+    frontmatter, body_lines = _split_yaml_frontmatter(lines)
+
+    for key, val in frontmatter.items():
+        matched = _match_section_key(str(key))
+        if matched:
+            sections[matched].extend(_extract_substantive_yaml_values(val))
+
+    current_section: str | None = None
+    for line in body_lines:
+        hm = HEADING_RE.match(line)
+        if hm:
+            current_section = _match_section_key(hm.group(1))
+            continue
+
+        kv = KEY_VALUE_RE.match(line)
+        if kv and current_section is None:
+            matched = _match_section_key(kv.group(1))
+            val = kv.group(2).strip().strip("'\"")
+            if matched and _is_substantive_line(val):
+                sections[matched].append(val)
+                continue
+
+        if current_section is not None and _is_substantive_line(line):
+            sections[current_section].append(line.strip())
+
+    return [k for k, vals in sections.items() if not vals]
+
+
+# ---------------------------------------------------------------------------
+# Git helpers
+# ---------------------------------------------------------------------------
+
+
+def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False
+    )
+
+
+def find_repo_root(start: Path) -> Path | None:
+    r = run_git(["rev-parse", "--show-toplevel"], start)
+    if r.returncode != 0:
+        return None
+    return Path(r.stdout.strip())
+
+
+def resolve_git_commit(repo_root: Path, rev: str) -> str:
+    r = run_git(["rev-parse", "--verify", f"{rev}^{{commit}}"], repo_root)
+    if r.returncode != 0:
+        raise GateError(f"git rev {rev!r} cannot be resolved: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def require_clean_tracked_tree(repo_root: Path) -> None:
+    r = run_git(["status", "--porcelain", "--untracked-files=no"], repo_root)
+    if r.returncode != 0:
+        raise GateError(f"git status failed: {r.stderr.strip()}")
+    if r.stdout.strip():
+        dirty_preview = "\n  ".join(r.stdout.strip().splitlines()[:10])
+        raise GateError(
+            "tracked working tree is dirty; commit changes before preparing/approving/submitting:\n"
+            f"  {dirty_preview}"
+        )
+
+
+def git_show_file_bytes(repo_root: Path, rev: str, rel_posix_path: str) -> bytes | None:
+    ls = run_git(["ls-tree", rev, "--", rel_posix_path], repo_root)
+    if ls.returncode != 0 or not ls.stdout.strip():
+        return None
+    mode = ls.stdout.strip().split()[0]
+    if mode == "120000":
+        raise GateError(
+            f"tracked symlink {rel_posix_path!r} cannot be hashed from non-HEAD rev {rev[:12]}; "
+            "check out that rev first or pass the target path directly"
+        )
+    r = subprocess.run(
+        ["git", "show", f"{rev}:{rel_posix_path}"],
+        cwd=str(repo_root),
+        capture_output=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        return None
+    return r.stdout
+
+
+def homelab_vault_dir() -> Path:
+    return Path.home() / "vaults" / "homelab"
+
+
+def make_portable_plan_ref(plan_path: Path, base_dir: Path) -> str | None:
+    """Return a machine-portable plan reference (repo:... or vault:...) if possible."""
+    scope, rel = to_portable_path(plan_path, base_dir)
+    if scope == "repo":
+        return f"repo:{rel}"
+    vault = homelab_vault_dir()
+    vscope, vrel = to_portable_path(plan_path, vault)
+    if vscope == "repo":
+        return f"vault:{vrel}"
+    return None
+
+
+def resolve_plan_ref(plan_ref: str, base_dir: Path) -> Path | None:
+    if plan_ref.startswith("repo:"):
+        return (base_dir / plan_ref.removeprefix("repo:")).absolute()
+    if plan_ref.startswith("vault:"):
+        return (homelab_vault_dir() / plan_ref.removeprefix("vault:")).absolute()
+    return None
+
+
+def _has_symlink_before_dotdot(path: Path) -> bool:
+    """Return True if any path component preceding a '..' segment is a symlink."""
+    parts = path.parts
+    if ".." not in parts:
+        return False
+    last_dotdot = max(i for i, p in enumerate(parts) if p == "..")
+    cur = Path(parts[0]) if path.is_absolute() else Path(".")
+    start = 1 if path.is_absolute() else 0
+    for part in parts[start:last_dotdot]:
+        if part in ("", "."):
+            continue
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def to_portable_path(path: Path, base_dir: Path) -> tuple[Literal["repo", "external"], str]:
+    """Return (scope, portable_path) without dereferencing symlinks inside base_dir.
+
+    Preserves leaf symlinks (e.g. configs/current.yaml) so retargeting them after
+    review is detected at verification time. Rejects '..' segments that follow
+    a symlink component (whose target could shift if the symlink is retargeted).
+    """
+    if _has_symlink_before_dotdot(path):
+        raise GateError(
+            f"path {str(path)!r} traverses '..' across a symlink; "
+            "pass the resolved relative path instead"
+        )
+    abs_path = Path(os.path.abspath(str(path)))
+    abs_base = Path(os.path.abspath(str(base_dir)))
+    real_base = base_dir.resolve()
+
+    for candidate_base in (abs_base, real_base):
+        try:
+            rel = abs_path.relative_to(candidate_base)
+            return "repo", rel.as_posix()
+        except ValueError:
+            pass
+
+    if abs_base != real_base:
+        parts = abs_path.parts
+        for idx in range(len(parts), 0, -1):
+            prefix = Path(*parts[:idx])
+            try:
+                if prefix.resolve() == real_base:
+                    rel = Path(*parts[idx:]) if idx < len(parts) else Path(".")
+                    return "repo", rel.as_posix()
+            except OSError:
+                continue
+
+    return "external", os.path.relpath(str(abs_path), str(abs_base)).replace("\\", "/")
+
+
+def resolve_portable_path(stored_path: str, base_dir: Path) -> Path:
+    p = Path(stored_path)
+    if p.is_absolute():
+        return p
+    return Path(os.path.abspath(str(base_dir / p)))
+
+
+# ---------------------------------------------------------------------------
+# PATH / wrapper / session helpers
+# ---------------------------------------------------------------------------
+
+
+def find_real_binary(tool: str) -> Path | None:
+    wdir = wrapper_bin_dir().resolve()
+    # On ABCI hosts, AGENTS.md requires submitting via LLM-jp's ~/.local/bin/qsub
+    # wrapper rather than /opt/pbs/bin/qsub, even if /opt/pbs/bin precedes it on PATH.
+    if tool == "qsub":
+        home_qsub = Path.home() / ".local" / "bin" / "qsub"
+        try:
+            home_dir_resolved = home_qsub.parent.resolve()
+        except OSError:
+            home_dir_resolved = None
+        if (
+            home_dir_resolved != wdir
+            and home_qsub.is_file()
+            and os.access(home_qsub, os.X_OK)
+        ):
+            return home_qsub
+
+    path_env = os.environ.get("PATH", "")
+    for entry in path_env.split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            entry_resolved = Path(entry).expanduser().resolve()
+        except OSError:
+            continue
+        if entry_resolved == wdir:
+            continue
+        candidate = entry_resolved / tool
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _pgroup_alive(pgid: int) -> bool:
+    if pgid <= 0:
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def create_session(
+    *,
+    mode: Literal["smoke", "approved"],
+    backend: Backend,
+    manifest_sha256: str | None = None,
+) -> tuple[str, Path]:
+    sdir = sessions_dir()
+    sdir.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(24)
+    spath = sdir / f"{token}.json"
+    record = SessionRecord(
+        token=token,
+        pid=os.getpid(),
+        mode=mode,
+        backend=backend,
+        manifest_sha256=manifest_sha256,
+        created_at=datetime.datetime.now().astimezone().isoformat(),
+    )
+    atomic_write_text(spath, record.model_dump_json(indent=2) + "\n", mode=0o600)
+    return token, spath
+
+
+def cleanup_session(spath: Path) -> None:
+    try:
+        spath.unlink()
+    except OSError:
+        pass
+
+
+def validate_session(
+    *,
+    allowed_backends: tuple[Backend, ...],
+    allowed_modes: tuple[Literal["smoke", "approved"], ...],
+) -> SessionRecord | None:
+    token = os.environ.get(SESSION_ENV, "").strip()
+    if not token or not SESSION_TOKEN_RE.match(token):
+        return None
+    spath = sessions_dir() / f"{token}.json"
+    if not spath.is_file():
+        return None
+    try:
+        record = SessionRecord.model_validate_json(spath.read_text(encoding="utf-8"))
+    except (OSError, ValidationError):
+        return None
+    if record.token != token:
+        return None
+    if not _pid_alive(record.pid):
+        return None
+    if record.backend not in allowed_backends or record.mode not in allowed_modes:
+        return None
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Walltime parsing (used to guard --smoke against conflicting script directives)
+# ---------------------------------------------------------------------------
+
+
+def parse_duration_seconds(value: str) -> int | None:
+    """Parse PBS/Slurm walltime strings into seconds, or None if unlimited/unknown.
+
+    Note: '0' / '00:00:00' / 'UNLIMITED' / 'INFINITE' return None (treated as unlimited).
+    """
+    s = value.strip().lower()
+    if not s or s in ("0", "unlimited", "infinite", "inf"):
+        return None
+    days = 0
+    if "-" in s:
+        d_part, rest = s.split("-", 1)
+        if not d_part.isdigit():
+            return None
+        days = int(d_part)
+        s = rest
+        if ":" not in s:
+            if not s.isdigit():
+                return None
+            total = days * 86400 + int(s) * 3600
+            return total if total > 0 else None
+    if ":" in s:
+        parts = s.split(":")
+        if len(parts) not in (2, 3) or not all(p.isdigit() for p in parts):
+            return None
+        nums = [int(p) for p in parts]
+        if len(nums) == 2:
+            if days > 0:
+                total = days * 86400 + nums[0] * 3600 + nums[1] * 60
+            else:
+                total = nums[0] * 60 + nums[1]
+        else:
+            total = days * 86400 + nums[0] * 3600 + nums[1] * 60 + nums[2]
+        return total if total > 0 else None
+    if s.isdigit():
+        # Plain integer: minutes in Slurm, seconds in PBS; conservatively treat as minutes.
+        val = int(s)
+        return val * 60 if val > 0 else None
+    return None
+
+
+def check_pbs_smoke_args_and_script(
+    extra_args: list[str], script_path: Path, max_minutes: int
+) -> None:
+    max_seconds = max_minutes * 60
+    i = 0
+    while i < len(extra_args):
+        arg = extra_args[i]
+        if arg in ("-J", "-C", "-I"):
+            raise GateError(
+                f"PBS --smoke forbids {arg!r} (arrays, custom directive prefix, or interactive jobs)"
+            )
+        if arg.startswith("-J") or arg.startswith("-C"):
+            raise GateError(f"PBS --smoke forbids {arg!r}")
+        if arg == "-l":
+            if i + 1 >= len(extra_args):
+                raise GateError("PBS -l requires an argument")
+            val = extra_args[i + 1]
+            if re.search(r"(?:^|[,:])\s*(?:walltime|h_rt)\s*=", val, re.IGNORECASE):
+                raise GateError(
+                    f"PBS --smoke sets walltime automatically; remove conflicting -l {val!r}"
+                )
+            i += 2
+            continue
+        if arg.startswith("-l"):
+            val = arg[2:]
+            if re.search(r"(?:^|[,:])\s*(?:walltime|h_rt)\s*=", val, re.IGNORECASE):
+                raise GateError(
+                    f"PBS --smoke sets walltime automatically; remove conflicting {arg!r}"
+                )
+        i += 1
+
+    text = script_path.read_text(encoding="utf-8", errors="replace")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        m = re.match(r"^\s*#PBS\s+(.*)$", line)
+        if not m:
+            continue
+        body = m.group(1).strip()
+        if re.search(r"(?:^|\s)-(?:J|C|I)(?:\s|$|\d)", body):
+            raise GateError(
+                f"{script_path}:{lineno}: #PBS array/custom-prefix/interactive directive is forbidden in --smoke"
+            )
+        for wm in re.finditer(
+            r"(?:walltime|h_rt)\s*=\s*([0-9]+(?:-[0-9]+)?(?::[0-9]+){0,2}|[A-Za-z]+)",
+            body,
+            re.IGNORECASE,
+        ):
+            dur = parse_duration_seconds(wm.group(1))
+            if dur is None or dur > max_seconds:
+                raise GateError(
+                    f"{script_path}:{lineno}: #PBS {wm.group(0)} exceeds --smoke limit ({max_minutes}m); "
+                    "use a reviewed manifest or lower the script directive"
+                )
+
+
+def check_slurm_smoke_args_and_script(
+    extra_args: list[str], script_path: Path, max_minutes: int
+) -> None:
+    max_seconds = max_minutes * 60
+    forbidden_exact = {"-t", "--time", "--time-min", "-a", "--array", "--wrap"}
+    forbidden_prefixes = ("--time=", "--time-min=", "--array=", "--wrap=", "-t", "-a")
+    for arg in extra_args:
+        if arg in forbidden_exact:
+            raise GateError(
+                f"Slurm --smoke forbids {arg!r} (time is set automatically; arrays and --wrap are disallowed)"
+            )
+        for pref in forbidden_prefixes:
+            if arg.startswith(pref) and (
+                pref.endswith("=") or (len(arg) > 2 and pref in ("-t", "-a"))
+            ):
+                raise GateError(f"Slurm --smoke forbids {arg!r}")
+
+    text = script_path.read_text(encoding="utf-8", errors="replace")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        m = re.match(r"^\s*#SBATCH\s+(.*)$", line)
+        if not m:
+            continue
+        body = m.group(1).strip()
+        if re.search(r"(?:^|\s)(?:-a\S*|--array(?:=|\s|$))", body):
+            raise GateError(
+                f"{script_path}:{lineno}: #SBATCH array directive is forbidden in --smoke"
+            )
+        for tm in re.finditer(
+            r"(?:^|\s)(?:-t\s*|--time(?:-min)?(?:=|\s+))([^\s]+)", body
+        ):
+            dur = parse_duration_seconds(tm.group(1))
+            if dur is None or dur > max_seconds:
+                raise GateError(
+                    f"{script_path}:{lineno}: #SBATCH time {tm.group(1)!r} exceeds --smoke limit ({max_minutes}m) or is unlimited"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Colab CLI subcommand extraction
+# ---------------------------------------------------------------------------
+
+
+def parse_colab_subcommand(args: list[str]) -> tuple[str | None, bool]:
+    """Return (subcommand, is_help_only) after skipping global options.
+
+    `is_help_only` is True only when requesting help for the CLI itself or
+    directly for a subcommand (e.g. `colab new --help`), never when `--help`
+    appears as part of a remote command passed to `colab exec`/`run`/`ssh`.
+    """
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            subcmd = args[i + 1] if i + 1 < len(args) else None
+            rest = args[i + 2 :] if i + 2 <= len(args) else []
+            return subcmd, bool(rest) and all(a in ("-h", "--help") for a in rest)
+        if arg in ("-h", "--help", "--version"):
+            return None, True
+        if arg in COLAB_VALUE_GLOBAL_FLAGS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        rest = args[i + 1 :]
+        return arg, bool(rest) and all(a in ("-h", "--help") for a in rest)
+    return None, True
+
+
+# ---------------------------------------------------------------------------
+# Model loading and verification
+# ---------------------------------------------------------------------------
+
+
+def _format_validation_error(label: str, path: Path, exc: ValidationError) -> str:
+    details = "; ".join(
+        f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
+        for err in exc.errors()
+    )
+    return f"invalid {label} ({path}): {details}"
+
+
+def load_manifest(path: Path) -> ExecutionManifest:
+    if not path.is_file():
+        raise GateError(f"manifest file not found: {path}")
+    try:
+        return ExecutionManifest.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as e:
+        raise GateError(_format_validation_error("manifest", path, e)) from e
+
+
+def load_approval(path: Path) -> ApprovalRecord:
+    if not path.is_file():
+        raise GateError(f"approval file not found: {path}")
+    try:
+        return ApprovalRecord.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as e:
+        raise GateError(_format_validation_error("approval", path, e)) from e
+
+
+def verify_manifest_live(
+    manifest: ExecutionManifest,
+    *,
+    repo_dir: Path,
+    plan_path: Path | None = None,
+    plan_id: str | None = None,
+    require_plan: bool = False,
+    expected_rev: str | None = None,
+    expected_backend: Backend | None = None,
+) -> list[str]:
+    errors: list[str] = []
+
+    if expected_backend and manifest.backend != expected_backend:
+        errors.append(
+            f"manifest backend is {manifest.backend!r}, expected {expected_backend!r}"
+        )
+
+    repo_root = find_repo_root(repo_dir)
+    base_dir = repo_root if repo_root is not None else repo_dir.resolve()
+    use_git_rev_lookup = False
+
+    if manifest.rev is not None:
+        if repo_root is None:
+            errors.append(
+                f"manifest pins git rev {manifest.rev}, but {repo_dir} is not a git repo"
+            )
+        else:
+            try:
+                head_sha = resolve_git_commit(repo_root, "HEAD")
+            except GateError as e:
+                errors.append(str(e))
+                head_sha = None
+            target_sha: str | None = None
+            if expected_rev is not None:
+                try:
+                    target_sha = resolve_git_commit(repo_root, expected_rev)
+                except GateError as e:
+                    errors.append(str(e))
+            else:
+                target_sha = head_sha
+
+            if target_sha is not None and target_sha != manifest.rev:
+                errors.append(
+                    f"commit mismatch: resolved rev is {target_sha}, manifest pins {manifest.rev}"
+                )
+            if target_sha is not None and target_sha == head_sha:
+                try:
+                    require_clean_tracked_tree(repo_root)
+                except GateError as e:
+                    errors.append(str(e))
+            elif target_sha is not None:
+                use_git_rev_lookup = True
+
+    effective_plan_path = plan_path
+    if effective_plan_path is None and manifest.plan.ref:
+        candidate_plan = resolve_plan_ref(manifest.plan.ref, base_dir)
+        if candidate_plan is not None and candidate_plan.is_file():
+            effective_plan_path = candidate_plan
+
+    if effective_plan_path is not None:
+        try:
+            pid = plan_id if plan_id is not None else manifest.plan.id
+            _, plan_text, actual_plan_sha = extract_plan_block(effective_plan_path, pid)
+            missing = validate_plan_text(plan_text)
+            if missing:
+                errors.append(
+                    f"plan {effective_plan_path} is missing substantive sections: {', '.join(missing)}"
+                )
+            if actual_plan_sha != manifest.plan.sha256:
+                errors.append(
+                    f"plan block changed since manifest was prepared "
+                    f"(expected {manifest.plan.sha256[:12]}, actual {actual_plan_sha[:12]})"
+                )
+        except GateError as e:
+            errors.append(str(e))
+    elif require_plan:
+        ref_hint = f" (manifest plan.ref={manifest.plan.ref!r} not found locally)" if manifest.plan.ref else ""
+        errors.append(
+            f"live plan verification is required{ref_hint}; pass --plan <path/to/plan.md>"
+        )
+
+    exec_meta = manifest.execution
+    launch_dir = resolve_portable_path(exec_meta.workdir, base_dir)
+    if use_git_rev_lookup and repo_root is not None and manifest.rev is not None:
+        if exec_meta.workdir != ".":
+            tree_check = run_git(
+                ["cat-file", "-t", f"{manifest.rev}:{exec_meta.workdir}"],
+                repo_root,
+            )
+            in_git_tree = tree_check.returncode == 0 and tree_check.stdout.strip() == "tree"
+            if not in_git_tree and not launch_dir.is_dir():
+                errors.append(
+                    f"manifest workdir {exec_meta.workdir!r} not found in rev {manifest.rev[:12]} or on disk"
+                )
+    else:
+        if not launch_dir.is_dir():
+            errors.append(f"manifest workdir not found: {launch_dir}")
+        else:
+            # Ensure no component of workdir under base_dir was replaced with a symlink.
+            cur = base_dir
+            for part in Path(exec_meta.workdir).parts:
+                if part in ("", "."):
+                    continue
+                cur = cur / part
+                if cur.is_symlink():
+                    errors.append(
+                        f"manifest workdir component {part!r} is a symlink ({cur}); symlinks in workdir are not allowed"
+                    )
+                    break
+            else:
+                expected_real = (base_dir.resolve() / exec_meta.workdir).resolve()
+                if launch_dir.resolve() != expected_real:
+                    errors.append(
+                        f"manifest workdir {launch_dir} resolved to unexpected location {launch_dir.resolve()}"
+                    )
+
+    if exec_meta.script:
+        actual_script_sha: str | None = None
+        if use_git_rev_lookup and repo_root is not None and manifest.rev is not None:
+            try:
+                blob = git_show_file_bytes(repo_root, manifest.rev, exec_meta.script)
+                if blob is not None:
+                    actual_script_sha = sha256_bytes(blob)
+            except GateError as e:
+                errors.append(str(e))
+                actual_script_sha = ""
+        if actual_script_sha is None:
+            spath = resolve_portable_path(exec_meta.script, base_dir)
+            if not spath.is_file():
+                errors.append(f"manifest script not found: {spath}")
+            else:
+                actual_script_sha = sha256_file(spath)
+        if actual_script_sha and actual_script_sha != exec_meta.script_sha256:
+            assert exec_meta.script_sha256 is not None
+            errors.append(
+                f"script {exec_meta.script!r} changed since manifest was prepared "
+                f"(expected {exec_meta.script_sha256[:12]}, actual {actual_script_sha[:12]})"
+            )
+
+    for item in exec_meta.inputs:
+        if isinstance(item, FileInput):
+            actual_sha: str | None = None
+            if (
+                use_git_rev_lookup
+                and item.scope == "repo"
+                and repo_root is not None
+                and manifest.rev is not None
+            ):
+                try:
+                    blob = git_show_file_bytes(repo_root, manifest.rev, item.path)
+                    if blob is not None:
+                        actual_sha = sha256_bytes(blob)
+                except GateError as e:
+                    errors.append(str(e))
+                    continue
+            if actual_sha is None:
+                ipath = resolve_portable_path(item.path, base_dir)
+                if not ipath.is_file():
+                    errors.append(f"manifest input file not found: {ipath}")
+                    continue
+                actual_sha = sha256_file(ipath)
+            if actual_sha != item.sha256:
+                errors.append(
+                    f"input file {item.path!r} changed since manifest was prepared "
+                    f"(expected {item.sha256[:12]}, actual {actual_sha[:12]})"
+                )
+
+    return errors
+
+
+def verify_approval(
+    manifest: ExecutionManifest, approval: ApprovalRecord
+) -> list[str]:
+    errors: list[str] = []
+    expected_digest = manifest.digest()
+    if approval.manifest_sha256 != expected_digest:
+        errors.append(
+            "approval does not match manifest "
+            f"(manifest={expected_digest[:12]}, approval={approval.manifest_sha256[:12]})"
+        )
+    if approval.rev != manifest.rev:
+        errors.append(
+            f"approval rev ({approval.rev!r}) != manifest rev ({manifest.rev!r})"
+        )
+    if approval.plan_sha256 != manifest.plan.sha256:
+        errors.append("approval plan_sha256 does not match manifest plan.sha256")
+    if approval.outcome != "no_blocking_findings":
+        errors.append(
+            f"approval outcome must be 'no_blocking_findings', got {approval.outcome!r}"
+        )
+    try:
+        af, rf = check_distinct_families(
+            approval.author_model,
+            approval.reviewer_model,
+            author_family=approval.author_family,
+            reviewer_family=approval.reviewer_family,
+        )
+        if approval.author_family != af:
+            errors.append("approval author_family does not match author_model")
+        if approval.reviewer_family != rf:
+            errors.append("approval reviewer_family does not match reviewer_model")
+    except GateError as e:
+        errors.append(str(e))
+    if not approval.review_thread.strip():
+        errors.append("approval is missing review_thread")
+    if not approval.pilot_verified or not approval.pilot_summary.strip():
+        errors.append("approval is missing pilot verification evidence (pilot_summary)")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
+
+
+def cmd_init_plan(args: argparse.Namespace) -> int:
+    block_id = args.id
+    template = f"""<!-- exp-gate:begin {block_id} -->
+## Hypothesis
+<!-- State one falsifiable claim ("If X, then Y measured by Z"). -->
+- TBD
+
+## Falsification
+<!-- State concrete success/failure thresholds that reject the hypothesis. -->
+- TBD
+
+## Design & Controls
+<!-- Baseline/control, changed variable(s), fixed hyperparameters, evaluation metrics, resources/abort criteria. -->
+- TBD
+
+## Preflight
+<!-- Short pilot (<=30m) command and observed result (loss, eval, throughput, checkpoint save/resume). -->
+- TBD
+<!-- exp-gate:end {block_id} -->
+"""
+    if args.output:
+        out = Path(args.output).expanduser()
+        if out.exists() and not args.append:
+            raise GateError(
+                f"{out} already exists; pass --append to append a plan block to an existing journal"
+            )
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if args.append and out.exists():
+            existing = out.read_text(encoding="utf-8")
+            sep = "\n\n" if existing and not existing.endswith("\n\n") else ""
+            out.write_text(existing + sep + template, encoding="utf-8")
+        else:
+            out.write_text(template, encoding="utf-8")
+        print(f"wrote plan block '{block_id}' to {out}")
+    else:
+        sys.stdout.write(template)
+    return 0
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    repo_dir = Path(args.repo).expanduser().resolve()
+    repo_root = None if args.no_git else find_repo_root(repo_dir)
+    base_dir = repo_root if repo_root is not None else repo_dir
+
+    rev: str | None = None
+    use_git_rev_lookup = False
+    if not args.no_git:
+        if repo_root is None:
+            raise GateError(
+                f"{repo_dir} is not inside a git repository (pass --no-git only for non-git experiments)"
+            )
+        rev = resolve_git_commit(repo_root, args.rev)
+        head_sha = resolve_git_commit(repo_root, "HEAD")
+        if rev == head_sha:
+            require_clean_tracked_tree(repo_root)
+        else:
+            use_git_rev_lookup = True
+
+    if args.estimated_minutes < 1:
+        raise GateError("--estimated-minutes must be >= 1")
+    if args.parallelism < 1:
+        raise GateError("--parallelism must be >= 1")
+
+    plan_path = Path(args.plan).expanduser()
+    resolved_plan_id, plan_text, plan_sha = extract_plan_block(plan_path, args.plan_id)
+    missing = validate_plan_text(plan_text)
+    if missing:
+        raise GateError(
+            f"plan {plan_path} is missing substantive required sections: {', '.join(missing)}"
+        )
+
+    cmd_tokens = list(getattr(args, "passthrough", []))
+
+    def _resolve_exec_arg_path(raw_arg: str) -> Path:
+        p = Path(raw_arg).expanduser()
+        return p if p.is_absolute() else repo_dir / p
+
+    script_rel: str | None = None
+    script_sha: str | None = None
+    if args.script:
+        spath = _resolve_exec_arg_path(args.script)
+        if use_git_rev_lookup and repo_root is not None and rev is not None:
+            scope, script_rel = to_portable_path(spath, base_dir)
+            blob = git_show_file_bytes(repo_root, rev, script_rel) if scope == "repo" else None
+            if blob is not None:
+                script_sha = sha256_bytes(blob)
+            else:
+                if not spath.is_file():
+                    raise GateError(
+                        f"script file not found in rev {rev[:12]} or on disk: {spath}"
+                    )
+                script_sha = sha256_file(spath)
+        else:
+            if not spath.is_file():
+                raise GateError(f"script file not found: {spath}")
+            _, script_rel = to_portable_path(spath, base_dir)
+            script_sha = sha256_file(spath)
+
+    env_map: dict[str, str] = {}
+    for kv in args.env or []:
+        if "=" not in kv:
+            raise GateError(f"--env expects KEY=VALUE, got {kv!r}")
+        k, v = kv.split("=", 1)
+        if not k:
+            raise GateError(f"--env key must not be empty: {kv!r}")
+        env_map[k] = v
+
+    inputs_list: list[ManifestInput] = []
+    for inp in args.input or []:
+        ipath = _resolve_exec_arg_path(inp)
+        scope, portable = to_portable_path(ipath, base_dir)
+        input_sha: str | None = None
+        if use_git_rev_lookup and scope == "repo" and repo_root is not None and rev is not None:
+            blob = git_show_file_bytes(repo_root, rev, portable)
+            if blob is not None:
+                input_sha = sha256_bytes(blob)
+        if input_sha is None:
+            if not ipath.is_file():
+                raise GateError(f"--input file not found: {ipath}")
+            input_sha = sha256_file(ipath)
+        inputs_list.append(FileInput(scope=scope, path=portable, sha256=input_sha))
+
+    for ref in args.input_ref or []:
+        if "=" not in ref:
+            raise GateError(f"--input-ref expects NAME=DIGEST, got {ref!r}")
+        name, digest = ref.split("=", 1)
+        if not name.strip() or not digest.strip():
+            raise GateError(f"--input-ref requires non-empty NAME=DIGEST, got {ref!r}")
+        inputs_list.append(RefInput(name=name.strip(), digest=digest.strip()))
+
+    sched_args: list[str] = list(args.scheduler_arg or [])
+    for chunk in args.scheduler_args or []:
+        sched_args.extend(shlex.split(chunk))
+
+    exec_command = [] if script_rel else cmd_tokens
+    exec_args = cmd_tokens if script_rel else []
+
+    workdir_scope, workdir_rel = to_portable_path(repo_dir, base_dir)
+    if workdir_scope != "repo":
+        workdir_rel = "."
+    plan_ref = make_portable_plan_ref(plan_path, base_dir)
+    try:
+        manifest = ExecutionManifest(
+            id=args.id,
+            backend=args.backend,
+            rev=rev,
+            plan=PlanMeta(id=resolved_plan_id, ref=plan_ref, sha256=plan_sha),
+            execution=ExecutionSpec(
+                workdir=workdir_rel,
+                script=script_rel,
+                script_sha256=script_sha,
+                command=exec_command,
+                args=exec_args,
+                env=env_map,
+                inputs=inputs_list,
+                scheduler_args=sched_args,
+                resources=ResourceSpec(
+                    estimated_minutes=args.estimated_minutes,
+                    parallelism=args.parallelism,
+                ),
+                target_host=args.target_host,
+            ),
+        )
+    except ValidationError as e:
+        raise GateError(_format_validation_error("manifest", Path(args.output), e)) from e
+
+    digest = manifest.digest()
+    out_path = Path(args.output).expanduser()
+    atomic_write_text(out_path, manifest.model_dump_json(indent=2) + "\n")
+    print(f"manifest: {out_path}")
+    print(f"manifest_sha256: {digest}")
+    return 0
+
+
+def cmd_approve(args: argparse.Namespace) -> int:
+    manifest = load_manifest(Path(args.manifest).expanduser())
+    repo_dir = Path(args.repo).expanduser().resolve()
+    plan_path = Path(args.plan).expanduser() if args.plan else None
+
+    errors = verify_manifest_live(
+        manifest,
+        repo_dir=repo_dir,
+        plan_path=plan_path,
+        plan_id=args.plan_id,
+        require_plan=True,
+    )
+    if errors:
+        raise GateError("manifest validation failed:\n- " + "\n- ".join(errors))
+
+    if args.outcome != "no_blocking_findings":
+        raise GateError(
+            f"cannot record approval with outcome={args.outcome!r}; "
+            "resolve blocking findings and re-review until outcome is 'no_blocking_findings'"
+        )
+
+    af, rf = check_distinct_families(
+        args.author_model,
+        args.reviewer_model,
+        author_family=args.author_family,
+        reviewer_family=args.reviewer_family,
+    )
+
+    if not args.review_thread.strip():
+        raise GateError("--review-thread must not be empty")
+    if not args.pilot_summary.strip():
+        raise GateError("--pilot-summary must not be empty")
+
+    digest = manifest.digest()
+    approval = ApprovalRecord(
+        manifest_sha256=digest,
+        manifest_id=manifest.id,
+        rev=manifest.rev,
+        plan_sha256=manifest.plan.sha256,
+        author_model=args.author_model.strip(),
+        author_family=af,
+        reviewer_model=args.reviewer_model.strip(),
+        reviewer_family=rf,
+        review_thread=args.review_thread.strip(),
+        outcome=args.outcome,
+        pilot_verified=True,
+        pilot_summary=args.pilot_summary.strip(),
+        approved_at=datetime.datetime.now().astimezone().isoformat(),
+    )
+
+    out_path = Path(args.approval).expanduser()
+    atomic_write_text(out_path, approval.model_dump_json(indent=2) + "\n")
+    print(f"approval: {out_path}")
+    print(f"manifest_sha256: {digest}")
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    manifest = load_manifest(Path(args.manifest).expanduser())
+    approval = load_approval(Path(args.approval).expanduser())
+    repo_dir = Path(args.repo).expanduser().resolve()
+    plan_path = Path(args.plan).expanduser() if args.plan else None
+
+    errors = verify_manifest_live(
+        manifest,
+        repo_dir=repo_dir,
+        plan_path=plan_path,
+        plan_id=args.plan_id,
+        require_plan=True,
+        expected_rev=args.rev,
+        expected_backend=args.backend,
+    )
+    errors.extend(verify_approval(manifest, approval))
+
+    digest = manifest.digest()
+    result = {
+        "ok": not errors,
+        "manifest_id": manifest.id,
+        "manifest_sha256": digest,
+        "backend": manifest.backend,
+        "rev": manifest.rev,
+        "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif errors:
+        print("exp-gate verify FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+    else:
+        print(
+            f"exp-gate verify OK: id={manifest.id} "
+            f"manifest={digest[:12]} reviewer={approval.reviewer_model}"
+        )
+    return 0 if not errors else 1
+
+
+def _run_with_pgroup_timeout(
+    cmd: list[str], *, timeout_seconds: int, env: dict[str, str], grace_seconds: float = 10.0
+) -> int:
+    proc = subprocess.Popen(cmd, env=env, start_new_session=True)
+    pgid = proc.pid
+
+    def _terminate_pgroup() -> None:
+        if not _pgroup_alive(pgid):
+            return
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + grace_seconds
+        while time.monotonic() < deadline:
+            proc.poll()
+            if not _pgroup_alive(pgid):
+                return
+            time.sleep(0.1)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline and _pgroup_alive(pgid):
+            proc.poll()
+            time.sleep(0.05)
+
+    def _forward_signal(signum: int, _frame: Any) -> None:
+        try:
+            os.killpg(pgid, signum)
+        except ProcessLookupError:
+            pass
+
+    prev_int = signal.signal(signal.SIGINT, _forward_signal)
+    prev_term = signal.signal(signal.SIGTERM, _forward_signal)
+    try:
+        try:
+            rc = proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            print(
+                f"exp-gate: --smoke exceeded {timeout_seconds}s; terminating process group {pgid}",
+                file=sys.stderr,
+            )
+            _terminate_pgroup()
+            proc.wait()
+            return 124
+        # Ensure background workers forked into the smoke pgroup cannot outlive the launcher.
+        if _pgroup_alive(pgid):
+            _terminate_pgroup()
+        return rc
+    finally:
+        signal.signal(signal.SIGINT, prev_int)
+        signal.signal(signal.SIGTERM, prev_term)
+        if _pgroup_alive(pgid):
+            _terminate_pgroup()
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    passthrough = list(getattr(args, "passthrough", []))
+    if args.smoke:
+        if args.manifest or args.approval:
+            raise GateError("--smoke cannot be combined with --manifest / --approval")
+        if args.minutes < 1 or args.minutes > MAX_SMOKE_MINUTES:
+            raise GateError(
+                f"--smoke --minutes must be between 1 and {MAX_SMOKE_MINUTES}"
+            )
+        if not passthrough:
+            raise GateError("pass a command after '--' for 'exp-gate run --smoke'")
+        env = os.environ.copy()
+        # Local smoke timeout does not stop remote schedulers or Colab VMs.
+        env.pop(SESSION_ENV, None)
+        return _run_with_pgroup_timeout(
+            passthrough, timeout_seconds=args.minutes * 60, env=env
+        )
+
+    if not args.manifest or not args.approval:
+        raise GateError(
+            "exp-gate run requires either --smoke -- <cmd...> "
+            "or --manifest <manifest.json> --approval <approval.json>"
+        )
+    if passthrough:
+        raise GateError(
+            "approved 'exp-gate run' executes the pinned command/script from --manifest; "
+            "do not pass ad-hoc command arguments"
+        )
+
+    manifest = load_manifest(Path(args.manifest).expanduser())
+    approval = load_approval(Path(args.approval).expanduser())
+    repo_dir = Path(args.repo).expanduser().resolve()
+    plan_path = Path(args.plan).expanduser() if args.plan else None
+
+    if manifest.backend not in ("local", "colab", "remote"):
+        raise GateError(
+            f"manifest backend is {manifest.backend!r}; use 'exp-gate submit {manifest.backend}' for scheduler jobs"
+        )
+
+    errors = verify_manifest_live(
+        manifest,
+        repo_dir=repo_dir,
+        plan_path=plan_path,
+        plan_id=args.plan_id,
+        require_plan=True,
+    )
+    errors.extend(verify_approval(manifest, approval))
+    if errors:
+        raise GateError("verification failed:\n- " + "\n- ".join(errors))
+
+    exec_meta = manifest.execution
+    repo_root = find_repo_root(repo_dir)
+    base_dir = repo_root if repo_root is not None else repo_dir
+    launch_dir = resolve_portable_path(exec_meta.workdir, base_dir)
+    if exec_meta.script:
+        script_path = resolve_portable_path(exec_meta.script, base_dir)
+        cmd = [str(script_path), *exec_meta.args]
+    else:
+        cmd = [*exec_meta.command, *exec_meta.args]
+
+    env = os.environ.copy()
+    env.update(exec_meta.env)
+
+    token, spath = create_session(
+        mode="approved",
+        backend=manifest.backend,
+        manifest_sha256=manifest.digest(),
+    )
+    env[SESSION_ENV] = token
+    try:
+        proc = subprocess.run(cmd, cwd=str(launch_dir), env=env, check=False)
+        return proc.returncode
+    finally:
+        cleanup_session(spath)
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    backend: Literal["pbs", "slurm"] = args.backend
+    tool = "qsub" if backend == "pbs" else "sbatch"
+    real_bin = find_real_binary(tool)
+    if real_bin is None:
+        raise GateError(f"real {tool!r} executable not found on PATH")
+
+    passthrough = list(getattr(args, "passthrough", []))
+    if args.smoke:
+        if args.manifest or args.approval:
+            raise GateError("--smoke cannot be combined with --manifest / --approval")
+        if args.minutes < 1 or args.minutes > MAX_SMOKE_MINUTES:
+            raise GateError(
+                f"--smoke --minutes must be between 1 and {MAX_SMOKE_MINUTES}"
+            )
+        sched_extra: list[str] = list(args.scheduler_arg or [])
+        for chunk in args.scheduler_args or []:
+            sched_extra.extend(shlex.split(chunk))
+        if args.script:
+            script_arg = args.script
+            extra_args = sched_extra
+            script_args = passthrough
+        else:
+            if not passthrough:
+                raise GateError(
+                    f"pass --script <script> or '-- [scheduler-args...] <script>' for 'exp-gate submit {backend} --smoke'"
+                )
+            script_arg = passthrough[-1]
+            extra_args = sched_extra + passthrough[:-1]
+            script_args = []
+        if script_arg == "-":
+            raise GateError(f"{backend} --smoke requires a script file, not stdin ('-')")
+        script_path = Path(script_arg).expanduser()
+        if not script_path.is_file():
+            raise GateError(f"script file not found: {script_path}")
+
+        env = os.environ.copy()
+        if backend == "pbs":
+            check_pbs_smoke_args_and_script(extra_args, script_path, args.minutes)
+            env.pop("PBS_DPREFIX", None)
+            limit_args = ["-l", f"walltime=00:{args.minutes:02d}:00"]
+        else:
+            check_slurm_smoke_args_and_script(extra_args, script_path, args.minutes)
+            env.pop("SBATCH_TIMELIMIT", None)
+            env.pop("SLURM_TIMELIMIT", None)
+            env.pop("SBATCH_ARRAY_INX", None)
+            limit_args = [f"--time=00:{args.minutes:02d}:00"]
+
+        token, spath = create_session(mode="smoke", backend=backend)
+        env[SESSION_ENV] = token
+        cmd = [str(real_bin), *limit_args, *extra_args, str(script_path), *script_args]
+        try:
+            proc = subprocess.run(cmd, env=env, check=False)
+            return proc.returncode
+        finally:
+            cleanup_session(spath)
+
+    if not args.manifest or not args.approval:
+        raise GateError(
+            f"exp-gate submit {backend} requires either --smoke ... <script> "
+            "or --manifest <manifest.json> --approval <approval.json>"
+        )
+    if passthrough:
+        raise GateError(
+            f"approved 'exp-gate submit {backend}' uses pinned scheduler_args/script/args from --manifest; "
+            "do not pass ad-hoc arguments"
+        )
+
+    manifest = load_manifest(Path(args.manifest).expanduser())
+    approval = load_approval(Path(args.approval).expanduser())
+    repo_dir = Path(args.repo).expanduser().resolve()
+    plan_path = Path(args.plan).expanduser() if args.plan else None
+
+    errors = verify_manifest_live(
+        manifest,
+        repo_dir=repo_dir,
+        plan_path=plan_path,
+        plan_id=args.plan_id,
+        require_plan=True,
+        expected_backend=backend,
+    )
+    errors.extend(verify_approval(manifest, approval))
+    if errors:
+        raise GateError("verification failed:\n- " + "\n- ".join(errors))
+
+    exec_meta = manifest.execution
+    assert exec_meta.script is not None
+    repo_root = find_repo_root(repo_dir)
+    base_dir = repo_root if repo_root is not None else repo_dir
+    launch_dir = resolve_portable_path(exec_meta.workdir, base_dir)
+    script_path = resolve_portable_path(exec_meta.script, base_dir)
+    cmd = [
+        str(real_bin),
+        *exec_meta.scheduler_args,
+        str(script_path),
+        *exec_meta.args,
+    ]
+
+    env = os.environ.copy()
+    # Clear ambient scheduler override variables so unreviewed shell state cannot
+    # alter walltime, arrays, or directive prefixes; manifest.execution.env wins.
+    if backend == "slurm":
+        for k in list(env):
+            if k.startswith("SBATCH_") or k == "SLURM_TIMELIMIT":
+                env.pop(k, None)
+    else:
+        env.pop("PBS_DPREFIX", None)
+    env.update(exec_meta.env)
+
+    token, spath = create_session(
+        mode="approved",
+        backend=backend,
+        manifest_sha256=manifest.digest(),
+    )
+    env[SESSION_ENV] = token
+    try:
+        proc = subprocess.run(cmd, cwd=str(launch_dir), env=env, check=False)
+        return proc.returncode
+    finally:
+        cleanup_session(spath)
+
+
+def cmd_wrap_raw(tool: str, passthrough: list[str]) -> int:
+    if tool not in WRAPPER_TOOLS:
+        raise GateError(f"unsupported wrapped tool: {tool!r}")
+
+    real_bin = find_real_binary(tool)
+    if real_bin is None:
+        print(f"{tool}: command not found", file=sys.stderr)
+        return 127
+
+    if tool in ("qsub", "sbatch"):
+        backend: Literal["pbs", "slurm"] = "pbs" if tool == "qsub" else "slurm"
+        # In PBS, `-h` places a user hold and submits from stdin (and `-V` exports env),
+        # so only `--help`/`--version` are safe informational flags for qsub.
+        info_flags = {"--help", "--version"}
+        if tool == "sbatch":
+            info_flags.update({"-h", "-V"})
+        if passthrough and all(a in info_flags for a in passthrough):
+            os.execv(str(real_bin), [str(real_bin), *passthrough])
+
+        sess = validate_session(
+            allowed_backends=(backend,), allowed_modes=("smoke", "approved")
+        )
+        if sess is not None:
+            os.execv(str(real_bin), [str(real_bin), *passthrough])
+
+        print(
+            f"exp-gate: direct `{tool}` submission is blocked.\n"
+            f"- For a <=30m single-job smoke test:\n"
+            f"    exp-gate submit {backend} --smoke -- [args...] <script>\n"
+            f"- For a full experiment (>30m or array):\n"
+            f"    1. exp-gate prepare --backend {backend} --id <id> --plan <plan.md> --script <script> --output manifest.json\n"
+            f"    2. Run cross-model review (see experiment-review / cross-model-review skills)\n"
+            f"    3. exp-gate approve --manifest manifest.json --approval approval.json ...\n"
+            f"    4. exp-gate submit {backend} --manifest manifest.json --approval approval.json",
+            file=sys.stderr,
+        )
+        return 2
+
+    if tool == "colab":
+        subcmd, is_help = parse_colab_subcommand(passthrough)
+        if subcmd is None or is_help or subcmd in COLAB_READONLY_SUBCOMMANDS:
+            os.execv(str(real_bin), [str(real_bin), *passthrough])
+
+        sess = validate_session(
+            allowed_backends=("colab", "local", "remote"),
+            allowed_modes=("approved",),
+        )
+        if sess is not None:
+            os.execv(str(real_bin), [str(real_bin), *passthrough])
+
+        print(
+            f"exp-gate: direct `colab {subcmd}` is blocked (remote Colab VMs do not enforce local timeouts).\n"
+            f"- Read-only/cleanup commands (`whoami`, `sessions`, `usage`, `version`, `stop`, `download`, `upload`, `auth`) are always allowed.\n"
+            f"- To allocate or execute on Colab VMs:\n"
+            f"    1. exp-gate prepare --backend colab --id <id> --plan <plan.md> --output manifest.json -- <command...>\n"
+            f"    2. Run cross-model review (see experiment-review / cross-model-review skills)\n"
+            f"    3. exp-gate approve --manifest manifest.json --approval approval.json ...\n"
+            f"    4. exp-gate run --manifest manifest.json --approval approval.json",
+            file=sys.stderr,
+        )
+        return 2
+
+    raise GateError(f"unsupported wrapped tool: {tool!r}")
+
+
+def _load_wrappers_config() -> WrappersConfig:
+    cfg = wrappers_config_path()
+    if not cfg.is_file():
+        return WrappersConfig()
+    try:
+        return WrappersConfig.model_validate_json(cfg.read_text(encoding="utf-8"))
+    except (OSError, ValidationError):
+        return WrappersConfig()
+
+
+def _save_wrappers_config(config: WrappersConfig) -> None:
+    cfg = wrappers_config_path()
+    normalized = WrappersConfig(
+        armed=sorted(set(config.armed)),
+        disabled=sorted(set(config.disabled)),
+    )
+    atomic_write_text(cfg, normalized.model_dump_json(indent=2) + "\n")
+
+
+def _write_wrapper_script(wdir: Path, tool: str, exp_gate_path: Path) -> None:
+    wdir.mkdir(parents=True, exist_ok=True)
+    target = wdir / tool
+    content = (
+        "#!/usr/bin/env bash\n"
+        "if ! command -v uv >/dev/null 2>&1; then\n"
+        '    export PATH="$PATH:${AQUA_ROOT_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/aquaproj-aqua}/bin"\n'
+        "fi\n"
+        f'exec "{exp_gate_path}" wrap {tool} "$@"\n'
+    )
+    atomic_write_text(target, content, mode=0o755)
+
+
+def cmd_install_wrappers(args: argparse.Namespace) -> int:
+    wdir = wrapper_bin_dir()
+    exp_gate_path = Path(os.path.abspath(__file__))
+    config = _load_wrappers_config()
+    armed: set[WrapperTool] = set(config.armed)
+    disabled: set[WrapperTool] = set(config.disabled)
+
+    if args.status:
+        for tool in WRAPPER_TOOLS:
+            real_bin = find_real_binary(tool)
+            wrapped = (wdir / tool).is_file()
+            state_label = (
+                "disabled" if tool in disabled else ("armed" if tool in armed else "default")
+            )
+            print(
+                f"{tool:8s} wrapper={'on' if wrapped else 'off':3s} "
+                f"policy={state_label:8s} "
+                f"real={str(real_bin) if real_bin else '(not found)'}"
+            )
+        return 0
+
+    if args.remove:
+        for tool in args.remove:
+            if tool not in WRAPPER_TOOLS:
+                raise GateError(f"unknown wrapper tool: {tool!r}")
+            armed.discard(tool)
+            disabled.add(tool)
+            p = wdir / tool
+            if p.exists():
+                p.unlink()
+                print(f"removed wrapper: {p}")
+        _save_wrappers_config(WrappersConfig(armed=sorted(armed), disabled=sorted(disabled)))
+        return 0
+
+    to_install: set[WrapperTool] = set()
+    if args.all:
+        armed.update(WRAPPER_TOOLS)
+        disabled.clear()
+        to_install.update(WRAPPER_TOOLS)
+    if args.tools:
+        for tool in args.tools:
+            if tool not in WRAPPER_TOOLS:
+                raise GateError(f"unknown wrapper tool: {tool!r}")
+            armed.add(tool)
+            disabled.discard(tool)
+            to_install.add(tool)
+    if args.auto or (not args.all and not args.tools):
+        # Install wrappers for all supported tools not explicitly disabled so
+        # CLIs installed after `chezmoi apply` (e.g. `uv tool install google-colab-cli`)
+        # are gated immediately; uninstalled CLIs cleanly exit 127.
+        to_install.update(t for t in WRAPPER_TOOLS if t not in disabled)
+
+    if args.all or args.tools:
+        _save_wrappers_config(WrappersConfig(armed=sorted(armed), disabled=sorted(disabled)))
+
+    for tool in sorted(to_install):
+        _write_wrapper_script(wdir, tool, exp_gate_path)
+        print(f"installed wrapper: {wdir / tool}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Argument parser
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="exp-gate",
+        description="Pre-experiment cross-model review gate for bare servers, PBS, Slurm, and Colab.",
+    )
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_init = sub.add_parser("init-plan", help="Print or write an exp-gate plan block template")
+    p_init.add_argument("id", help="Experiment/plan identifier (e.g. 0042_lr_warmup)")
+    p_init.add_argument("-o", "--output", help="Write template to file instead of stdout")
+    p_init.add_argument(
+        "--append", action="store_true", help="Append block to an existing journal file"
+    )
+    p_init.set_defaults(func=cmd_init_plan)
+
+    p_prep = sub.add_parser("prepare", help="Create a pinned execution manifest JSON")
+    p_prep.add_argument("--id", required=True, help="Experiment identifier")
+    p_prep.add_argument("--backend", required=True, choices=BACKENDS)
+    p_prep.add_argument("--plan", required=True, help="Path to plan/journal Markdown file")
+    p_prep.add_argument("--plan-id", help="Plan block id if file has multiple exp-gate blocks")
+    p_prep.add_argument("-o", "--output", required=True, help="Output manifest JSON path")
+    p_prep.add_argument("--repo", default=".", help="Repository directory (default: .)")
+    p_prep.add_argument("--rev", default="HEAD", help="Git revision to pin (default: HEAD)")
+    p_prep.add_argument("--no-git", action="store_true", help="Allow preparing outside a git repo")
+    p_prep.add_argument("--script", help="Path to executable or scheduler job script")
+    p_prep.add_argument(
+        "--env", action="append", default=[], help="Compute-affecting KEY=VALUE (repeatable)"
+    )
+    p_prep.add_argument(
+        "--input", action="append", default=[], help="Tracked/untracked input file to hash (repeatable)"
+    )
+    p_prep.add_argument(
+        "--input-ref",
+        action="append",
+        default=[],
+        help="External dataset/checkpoint identifier NAME=DIGEST (repeatable)",
+    )
+    p_prep.add_argument(
+        "--scheduler-arg",
+        action="append",
+        default=[],
+        help="Single pinned qsub/sbatch token (use --scheduler-arg=-l for leading dashes)",
+    )
+    p_prep.add_argument(
+        "--scheduler-args",
+        action="append",
+        default=[],
+        help='Shell-quoted string of pinned qsub/sbatch flags (e.g. "-q rt_HF -l walltime=03:00:00")',
+    )
+    p_prep.add_argument("--estimated-minutes", type=int, required=True, help="Estimated walltime (min)")
+    p_prep.add_argument("--parallelism", type=int, default=1, help="Jobs/shards/array count (default: 1)")
+    p_prep.add_argument("--target-host", default="", help="Target cluster/host label")
+    p_prep.set_defaults(func=cmd_prepare)
+
+    p_app = sub.add_parser("approve", help="Record a cross-model review approval JSON")
+    p_app.add_argument("--manifest", required=True, help="Manifest JSON path")
+    p_app.add_argument("--approval", required=True, help="Output approval JSON path")
+    p_app.add_argument("--plan", help="Plan Markdown path to re-verify live")
+    p_app.add_argument("--plan-id", help="Plan block id if file has multiple exp-gate blocks")
+    p_app.add_argument("--repo", default=".", help="Repository directory (default: .)")
+    p_app.add_argument("--author-model", required=True, help="Model that authored the code/plan (or 'human')")
+    p_app.add_argument("--author-family", help="Explicit author model family override")
+    p_app.add_argument("--reviewer-model", required=True, help="Different-family reviewer model")
+    p_app.add_argument("--reviewer-family", help="Explicit reviewer model family override")
+    p_app.add_argument("--review-thread", required=True, help="Review thread link or ID")
+    p_app.add_argument(
+        "--outcome",
+        required=True,
+        choices=("no_blocking_findings", "changes_requested", "incomplete"),
+    )
+    p_app.add_argument("--pilot-summary", required=True, help="Observed short pilot/smoke result")
+    p_app.set_defaults(func=cmd_approve)
+
+    p_ver = sub.add_parser("verify", help="Verify manifest + approval against live files")
+    p_ver.add_argument("--manifest", required=True, help="Manifest JSON path")
+    p_ver.add_argument("--approval", required=True, help="Approval JSON path")
+    p_ver.add_argument("--plan", help="Plan Markdown path to verify live")
+    p_ver.add_argument("--plan-id", help="Plan block id if file has multiple exp-gate blocks")
+    p_ver.add_argument("--repo", default=".", help="Repository directory (default: .)")
+    p_ver.add_argument("--rev", help="Expected resolved git revision (default: HEAD)")
+    p_ver.add_argument("--backend", choices=BACKENDS, help="Require specific backend")
+    p_ver.add_argument("--json", action="store_true", help="Output verification result as JSON")
+    p_ver.set_defaults(func=cmd_verify)
+
+    p_run = sub.add_parser("run", help="Run a bare-server smoke test or approved manifest")
+    p_run.add_argument("--smoke", action="store_true", help="Unreviewed <=30m local process-group run")
+    p_run.add_argument(
+        "--minutes",
+        type=int,
+        default=MAX_SMOKE_MINUTES,
+        help=f"Smoke timeout in minutes (1..{MAX_SMOKE_MINUTES}, default: {MAX_SMOKE_MINUTES})",
+    )
+    p_run.add_argument("--manifest", help="Manifest JSON path (approved mode)")
+    p_run.add_argument("--approval", help="Approval JSON path (approved mode)")
+    p_run.add_argument("--plan", help="Optional plan Markdown path to re-verify live")
+    p_run.add_argument("--plan-id", help="Plan block id")
+    p_run.add_argument("--repo", default=".", help="Repository directory (default: .)")
+    p_run.set_defaults(func=cmd_run)
+
+    p_sub = sub.add_parser("submit", help="Submit a PBS or Slurm job (smoke or approved)")
+    p_sub.add_argument("backend", choices=("pbs", "slurm"))
+    p_sub.add_argument("--smoke", action="store_true", help="Unreviewed <=30m single-job smoke test")
+    p_sub.add_argument(
+        "--minutes",
+        type=int,
+        default=MAX_SMOKE_MINUTES,
+        help=f"Smoke walltime in minutes (1..{MAX_SMOKE_MINUTES}, default: {MAX_SMOKE_MINUTES})",
+    )
+    p_sub.add_argument("--script", help="Script file path (smoke mode; allows script args after '--')")
+    p_sub.add_argument(
+        "--scheduler-arg",
+        action="append",
+        default=[],
+        help="Single safe scheduler token (smoke mode, repeatable)",
+    )
+    p_sub.add_argument(
+        "--scheduler-args",
+        action="append",
+        default=[],
+        help="Shell-quoted safe scheduler args (smoke mode, repeatable)",
+    )
+    p_sub.add_argument("--manifest", help="Manifest JSON path (approved mode)")
+    p_sub.add_argument("--approval", help="Approval JSON path (approved mode)")
+    p_sub.add_argument("--plan", help="Optional plan Markdown path to re-verify live")
+    p_sub.add_argument("--plan-id", help="Plan block id")
+    p_sub.add_argument("--repo", default=".", help="Repository directory (default: .)")
+    p_sub.set_defaults(func=cmd_submit)
+
+    p_wrap = sub.add_parser("wrap", help="Internal wrapper entrypoint for qsub/sbatch/colab")
+    p_wrap.add_argument("tool", choices=WRAPPER_TOOLS)
+    p_wrap.set_defaults(func=lambda a: cmd_wrap_raw(a.tool, []))
+
+    p_inst = sub.add_parser(
+        "install-wrappers", help="Install or inspect PATH safety-net wrappers for qsub/sbatch/colab"
+    )
+    p_inst.add_argument("tools", nargs="*", help="Explicitly arm specific tools (qsub, sbatch, colab)")
+    p_inst.add_argument("--auto", action="store_true", help="Install wrappers for detected + armed tools")
+    p_inst.add_argument("--all", action="store_true", help="Explicitly arm all supported wrappers")
+    p_inst.add_argument("--remove", nargs="+", help="Remove wrappers and unarm specified tools")
+    p_inst.add_argument("--status", action="store_true", help="Show wrapper status")
+    p_inst.set_defaults(func=cmd_install_wrappers)
+
+    return parser
+
+
+def _bind_dash_values(tokens: list[str]) -> list[str]:
+    """Bind values of --scheduler-arg(s) with '=' so argparse accepts leading dashes (e.g. --time=02:00:00)."""
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("--scheduler-arg", "--scheduler-args") and i + 1 < len(tokens):
+            out.append(f"{tok}={tokens[i + 1]}")
+            i += 2
+        else:
+            out.append(tok)
+            i += 1
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    # Bypass argparse completely for `wrap <tool> ...` so tool flags like
+    # `--help` or `-l` are forwarded verbatim instead of parsed by exp-gate.
+    if len(raw) >= 2 and raw[0] == "wrap" and raw[1] in WRAPPER_TOOLS:
+        try:
+            return cmd_wrap_raw(raw[1], raw[2:])
+        except GateError as e:
+            print(f"exp-gate: {e}", file=sys.stderr)
+            return 2
+
+    if "--" in raw:
+        idx = raw.index("--")
+        before_dd, after_dd = raw[:idx], raw[idx + 1 :]
+    else:
+        before_dd, after_dd = raw, []
+
+    parser = build_parser()
+    args = parser.parse_args(_bind_dash_values(before_dd))
+    args.passthrough = after_dd
+    try:
+        return args.func(args)
+    except GateError as e:
+        print(f"exp-gate: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

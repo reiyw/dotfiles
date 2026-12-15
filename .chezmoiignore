@@ -2,6 +2,7 @@ README.md
 install.sh
 .devcontainer/
 .github/
+tests/
 
 .zcompdump
 
