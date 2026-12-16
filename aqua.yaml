@@ -28,7 +28,7 @@ packages:
 - name: golang/go@go1.27.5
 - name: google-antigravity/antigravity-cli@1.5.30
 - name: google/yamlfmt@v0.21.0
-- name: hadolint/hadolint@v2.15.1
+- name: hadolint/hadolint@v2.16.1
 - name: helm/helm@v4.3.3
 - name: herdrdev/herdr@v0.9.5
 - name: jesseduffield/lazygit@v0.67.0
