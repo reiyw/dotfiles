@@ -80,3 +80,21 @@ jobs:
           }
       - name: chezmoi doctor
         run: '& "$HOME/bin/chezmoi" doctor'
+  test-exp-gate:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run exp-gate tests
+        run: uv run --script tests/test_exp_gate.py
+      - name: Shellcheck wrapper install script
+        if: runner.os == 'Linux'
+        run: shellcheck run_after_10-exp-gate-wrappers.sh

@@ -23,6 +23,7 @@ the ${VAR} and ${VAR:-default} expansions that both formats support.
     (list "PNPM_HOME" "${XDG_DATA_HOME:-${HOME}/.local/share}/pnpm") -}}
 {{- /* Highest priority first. */ -}}
 {{- $path := list
+    "${HOME}/.local/lib/exp-gate/bin"
     "${HOME}/.cargo/bin"
     "${PNPM_HOME}/bin"
     "${AQUA_ROOT_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/aquaproj-aqua}/bin"
