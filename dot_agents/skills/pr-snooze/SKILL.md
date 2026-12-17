@@ -11,16 +11,18 @@ It needs T3 Code's `watch_pull_request` and `t3_thread_organize`; if they are mi
 
 ## Hide
 
-1. Pick the PRs: the ones the user names, otherwise every open PR in `list_thread_pull_requests`. If there is none, say so and stop.
-2. Read each PR's current state. Drop any that is merged or closed, and stop if none is left. The watch reports only new events, so note failing checks, conflicts and unanswered reviews that are already there. Do not start fixing them.
-3. Call `watch_pull_request` for each PR. If one fails, report it and do not snooze: nothing would bring the thread back for that PR.
+1. Pick the PRs: the ones the user names, otherwise every PR in `list_thread_pull_requests` that is not known to be merged or closed (its `state` can be `null` for a PR linked a moment ago). If there is none, say so and stop.
+2. Call `watch_pull_request` for each PR. Its description says to end the turn afterwards; here, go on to the next steps in the same turn.
+   - `watching: false` means the PR is already merged or closed: drop it, and stop if none is left.
+   - If a call fails, do not snooze, since nothing would bring the thread back for that PR. Call `unwatch_pull_request` for the watches this run started (`wasWatching: false`), report the failure and stop.
+3. Only now read each PR's current state. The watch is silent about comments from before it started and about problems it finds on its first read, so a check made before step 2 could miss something that the watch then never reports. Note failing checks, conflicts and unanswered reviews; if mergeability is still unknown, read it again. Do not start fixing them.
 4. Call `t3_thread_organize` with `action: "snooze"` and `snoozedUntil: "9999-12-31T23:59:59.000Z"`, which T3 shows as indefinite. If the user gave a deadline, use that instead.
-5. End the turn with one or two lines: which PRs are watched, and anything noted in step 2. Do not ask a question, since a pending question brings the thread back.
+5. End the turn with one or two lines: which PRs the thread is snoozed for, and anything noted in step 3. Do not ask a question, since a pending question brings the thread back.
 
 Do not settle or archive the thread to hide it: both end the watch.
 
 ## When the watch wakes you
 
-1. Before anything else, call `t3_thread_organize` with `action: "unsnooze"`. Do this for every wake from the watch, including one that says the watch stopped.
-2. Tell the user what happened on the PR, then handle it under the instructions that already apply to the PR.
+1. If the wake is about a PR the thread is snoozed for, call `t3_thread_organize` with `action: "unsnooze"` before anything else. This includes a wake that covers several PRs and one that says the watch stopped. If it is only about another PR that was already being watched, handle it and leave the thread snoozed.
+2. Tell the user what happened on the PR, then handle it under the instructions that already apply to the PR. If it was merged or closed, add that T3 may move the thread to Settled after this turn, depending on the user's settings.
 3. Leave the thread visible. Snooze it again only when the user asks.
