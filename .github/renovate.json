@@ -3,7 +3,7 @@
     "github>aquaproj/aqua-renovate-config#2.16.0",
     ":automergeMinor",
     ":automergeRequireAllStatusChecks",
-    "schedule:weekends"
+    "schedule:daily"
   ],
   "timezone": "Asia/Tokyo",
   "packageRules": [
