@@ -2,10 +2,8 @@
   "extends": [
     "github>aquaproj/aqua-renovate-config#2.16.0",
     ":automergeMinor",
-    ":automergeRequireAllStatusChecks",
-    "schedule:daily"
+    ":automergeRequireAllStatusChecks"
   ],
-  "timezone": "Asia/Tokyo",
   "packageRules": [
     {
       "description": "Keep tree-sitter on binaries compatible with pre-GLIBC 2.39 hosts",
