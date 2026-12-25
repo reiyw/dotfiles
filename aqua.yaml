@@ -38,7 +38,7 @@ packages:
 - name: kubernetes/kubectl@v1.37.4
 - name: lsd-rs/lsd@v1.2.0
 - name: mvdan/sh@v3.15.0
-- name: neovim/neovim@v0.12.7
+- name: neovim/neovim@v0.13.0
 - name: nodejs/node@v26.15.1
 - name: pnpm/pnpm@v12.27.0
 - name: sharkdp/bat@v0.27.0
