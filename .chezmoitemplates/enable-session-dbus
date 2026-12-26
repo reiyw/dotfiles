@@ -1,0 +1,6 @@
+# T3 Code's terminal and agents inherit `DBUS_SESSION_BUS_ADDRESS=disabled:` from
+# t3code.service (see 20-disable-dbus.conf), which makes `systemctl --user` fail
+# as if there were no user manager. Unset, it falls back to the default socket.
+if [[ ${DBUS_SESSION_BUS_ADDRESS:-} = disabled: ]]; then
+    unset DBUS_SESSION_BUS_ADDRESS
+fi

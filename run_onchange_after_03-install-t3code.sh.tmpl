@@ -35,6 +35,7 @@ if [[ -f $desktop_cli ]] && grep -qF "$desktop_marker" "$desktop_cli"; then
 fi
 {{- if eq .chezmoi.os "linux" }}
 
+{{ template "enable-session-dbus" }}
 run_with_sudo() {
     if [[ $EUID = 0 ]]; then
         "$@"
@@ -65,10 +66,15 @@ launcher_target() {
     fi
 }
 
-# The newest of the version the service runs and the one the launcher points at.
+# The version the service is set to run; empty without a service.
+service_version() {
+    sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$t3_home/runtime/service-state.json" 2>/dev/null
+}
+
+# The newest of the service's version and the one the launcher points at.
 installed_version() {
     local versions=() version link
-    if version=$(sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$t3_home/runtime/service-state.json" 2>/dev/null) && [[ -n $version ]]; then
+    if version=$(service_version) && [[ -n $version ]]; then
         versions+=("$version")
     fi
     if link=$(launcher_target 2>/dev/null) && [[ $link = "$t3_home/runtime/versions/"*/t3 ]]; then
@@ -79,6 +85,7 @@ installed_version() {
 }
 
 current_version=$(installed_version || true)
+current_service_version=$(service_version || true)
 
 if [[ ! -e $launcher && ! -L $launcher ]]; then
     # First install on this machine, or T3 came from the desktop app's SSH
@@ -107,6 +114,9 @@ if [[ ! -e $launcher && ! -L $launcher ]]; then
 elif [[ -z $current_version ]] || version_gt "$pinned_version" "$current_version"; then
     # Without a terminal, `t3 update` updates the service but does not restart it.
     "$launcher" update "$pinned_version" </dev/null
+elif [[ -f $unit && -n $current_service_version ]] && version_gt "$current_version" "$current_service_version"; then
+    # An earlier update moved the launcher but failed to move the service.
+    "$launcher" update "$current_version" </dev/null
 elif [[ $current_version != "$pinned_version" ]]; then
     echo "T3 Code ${current_version} is newer than ${pinned_version}; leaving it as is." >&2
 fi
