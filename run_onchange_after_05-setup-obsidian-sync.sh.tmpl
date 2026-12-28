@@ -4,6 +4,7 @@
 # that use the vault, and stop it on machines that do not.
 set -euo pipefail
 
+{{ template "enable-session-dbus" }}
 # /run/systemd/system exists only when systemd is PID 1. Check it first: dev
 # container images ship a fake systemctl that succeeds without systemd.
 if [[ ! -d /run/systemd/system ]] || ! systemctl --user show-environment >/dev/null 2>&1; then

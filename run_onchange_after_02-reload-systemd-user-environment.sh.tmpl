@@ -6,6 +6,7 @@
 # t3code.service drop-in hash: {{ includeTemplate "dot_config/systemd/user/t3code.service.d/10-shell.conf.tmpl" . | sha256sum }} {{ include "dot_config/systemd/user/t3code.service.d/20-disable-dbus.conf" | sha256sum }}
 set -eu
 
+{{ template "enable-session-dbus" }}
 # /run/systemd/system exists only when systemd is PID 1. Check it first: dev
 # container images ship a fake systemctl that succeeds without systemd.
 if [[ -d /run/systemd/system ]] && systemctl --user show-environment >/dev/null 2>&1; then

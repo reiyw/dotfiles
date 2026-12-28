@@ -18,8 +18,6 @@ t3_home="${T3CODE_HOME:-$HOME/.t3}"
 launcher="$HOME/.local/bin/t3"
 {{- if eq .chezmoi.os "darwin" }}
 unit="$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"
-{{- else }}
-unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/t3code.service"
 {{- end }}
 
 # The desktop app writes its own `t3` command to $t3_home/bin/t3, marked with
@@ -35,6 +33,7 @@ if [[ -f $desktop_cli ]] && grep -qF "$desktop_marker" "$desktop_cli"; then
 fi
 {{- if eq .chezmoi.os "linux" }}
 
+{{ template "enable-session-dbus" }}
 run_with_sudo() {
     if [[ $EUID = 0 ]]; then
         "$@"
@@ -65,10 +64,15 @@ launcher_target() {
     fi
 }
 
-# The newest of the version the service runs and the one the launcher points at.
+# The version the service is set to run; empty without a service.
+service_version() {
+    sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$t3_home/runtime/service-state.json" 2>/dev/null
+}
+
+# The newest of the service's version and the one the launcher points at.
 installed_version() {
     local versions=() version link
-    if version=$(sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$t3_home/runtime/service-state.json" 2>/dev/null) && [[ -n $version ]]; then
+    if version=$(service_version) && [[ -n $version ]]; then
         versions+=("$version")
     fi
     if link=$(launcher_target 2>/dev/null) && [[ $link = "$t3_home/runtime/versions/"*/t3 ]]; then
@@ -76,6 +80,17 @@ installed_version() {
         versions+=("${version%/t3}")
     fi
     ((${#versions[@]})) && printf '%s\n' "${versions[@]}" | sort -V | tail -n 1
+}
+
+# Finish an earlier update that moved the launcher but failed to move the
+# service. Like the update below, this does not restart the service.
+update_lagging_service() {
+    local service newest
+    service=$(service_version || true)
+    newest=$(installed_version || true)
+    if [[ -n $service ]] && version_gt "$newest" "$service"; then
+        "$launcher" update "$newest" </dev/null
+    fi
 }
 
 current_version=$(installed_version || true)
@@ -120,6 +135,8 @@ if [[ ! -f $unit ]]; then
         exit 1
     fi
     echo "Run \`t3 up\` to choose how your other devices reach T3 Code." >&2
+else
+    update_lagging_service
 fi
 {{- else }}
 
@@ -146,9 +163,15 @@ if [[ $(linger) != yes ]]; then
     exit 0
 fi
 
-if [[ ! -f $unit ]]; then
+# `t3 service install` restarts a service that is already installed. Ask the
+# user manager whether there is one: its XDG_CONFIG_HOME can differ from this
+# shell's. FragmentPath is empty when only our drop-ins exist.
+unit=$(systemctl --user show t3code.service --property=FragmentPath --value)
+if [[ -z $unit ]]; then
     "$launcher" service install
     echo "Run \`t3 up\` to choose how your other devices reach T3 Code." >&2
+else
+    update_lagging_service
 fi
 {{- end }}
 {{ end -}}
