@@ -1,0 +1,33 @@
+name: macOS
+
+# Not run on pull requests: GitHub cancels a job that gets no macOS arm64 runner
+# within about 15 minutes, which happens often enough to block merges
+# (https://github.com/actions/runner-images/issues/15291). A cancelled job with
+# no steps on main is that shortage, not a defect. To check a branch before
+# merging, run `gh workflow run macos.yaml --ref <branch>`.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  install-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./install.sh
+        env:
+          AQUA_GITHUB_TOKEN: ${{ secrets.AQUA_GITHUB_TOKEN }}
+      - name: chezmoi doctor
+        run: '"$HOME/.local/bin/chezmoi" doctor'
+  test-exp-gate-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run exp-gate tests
+        run: uv run --script tests/test_exp_gate.py
