@@ -40,7 +40,7 @@ packages:
 - name: mvdan/sh@v3.15.0
 - name: neovim/neovim@v0.13.0
 - name: nodejs/node@v26.15.1
-- name: pnpm/pnpm@v12.27.0
+- name: pnpm/pnpm@v12.31.0
 - name: sharkdp/bat@v0.27.0
 - name: sharkdp/fd@v9.0.0
 - name: sharkdp/hyperfine@v2.0.0
