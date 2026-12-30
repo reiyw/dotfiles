@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stands before /usr/bin/steam on PATH, and keeps coding agents from starting or stopping Steam by accident: a client
+# that signs in here can end the user's game on another machine. An agent gets through only where there is no network
+# to sign in over, such as a capture's offline sandbox. It guards against slips, not against intent: /usr/bin/steam,
+# which the desktop entry runs, still works.
+set -eu
+
+real=/usr/bin/steam
+
+if [ -n "${CLAUDECODE-}${CODEX_THREAD_ID-}${T3CODE_THREAD_ID-}" ] &&
+    [ "$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' \n')" != lo ]; then
+    echo "steam: not run. Agents must not start or stop Steam without asking the user: signing in here can end their" \
+        "game on another machine. A capture starts it offline by itself, with --offline-steam." >&2
+    exit 1
+fi
+
+if [ ! -x "$real" ]; then
+    echo "steam: $real: not found" >&2
+    exit 127
+fi
+exec "$real" "$@"

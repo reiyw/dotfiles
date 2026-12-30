@@ -82,5 +82,5 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run exp-gate tests
         run: uv run --script tests/test_exp_gate.py
-      - name: Shellcheck wrapper install script
-        run: shellcheck run_after_10-exp-gate-wrappers.sh
+      - name: Shellcheck wrapper scripts
+        run: shellcheck run_after_10-exp-gate-wrappers.sh dot_local/bin/executable_steam

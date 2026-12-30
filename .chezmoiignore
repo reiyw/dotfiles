@@ -13,6 +13,7 @@ tests/
 {{- if ne .chezmoi.os "linux" }}
 .config/environment.d/
 .config/systemd/user/t3code.service.d/
+.local/bin/steam
 {{- end }}
 
 {{- if eq .chezmoi.os "darwin" }}
